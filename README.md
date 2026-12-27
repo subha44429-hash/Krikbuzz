@@ -1,6 +1,6 @@
 # Krikbuzz Live
 
-Krikbuzz Live is a mobile-first cricket match centre. The single Node service serves the React app and Express API, backed by MongoDB. Phases 1-5 provide health and account access, the persistent `demo` T20 simulation, match/ball APIs, ordered WebSocket replay, scoreboard calculations, predictions, and the cycle leaderboard.
+Krikbuzz Live is a mobile-first cricket match centre. The single Node service serves the React app and Express API, backed by MongoDB. Phases 1-7 provide health and account access, the persistent `demo` T20 simulation, match/ball APIs, ordered WebSocket replay, scoreboard calculations, predictions, fan chat, and grounded AI features.
 
 ## Requirements
 
@@ -31,6 +31,7 @@ For a 50-client WebSocket load check against the live service, set `WS_LOAD_URL`
 - `GET /api/matches/demo/leaderboard` returns cycle-scoped fan rankings.
 - `GET /api/matches/demo/chat` returns recent approved chat messages.
 - `POST /api/matches/demo/chat` accepts `{ "text": "..." }` from a fan bearer token, with a five-message sliding limit per ten seconds.
+- `POST /api/matches/demo/ask` accepts `{ "question": "..." }` and returns a server-computed answer for a supported match-data question.
 - `ws(s)://<host>/ws?matchId=demo&since=0` replays every saved ball after the cursor, then streams live balls. Omitting `since` subscribes to live balls only.
 
 The demo is a generated simulation, not a feed from a real fixture. Player names belong to real India and Australia players; scores and delivery outcomes are created by the simulator.
@@ -38,6 +39,8 @@ The demo is a generated simulation, not a feed from a real fixture. Player names
 Predictions lock when the first delivery of their over is persisted. The completed over's total includes bat runs and all extras. A correct bucket earns 10 points, an adjacent bucket earns 3, and a non-adjacent bucket earns 0. Unique prediction keys and conditional score updates prevent duplicates and repeated settlement.
 
 Chat is checked against a local English/Hindi/Hinglish blocklist before saving. When `GROQ_API_KEY` is configured, a bounded two-second classification check runs as well; if the model times out or is unavailable, the local blocklist still applies. Without a Groq key, local moderation remains active.
+
+Each saved delivery is broadcast before queued AI commentary runs. Commentary output with digits, multiple lines, or player/team names outside that delivery is discarded in favor of a delivery-derived template. Ask the match uses AI only to select a whitelisted intent and optional roster player; all statistics and answer text are computed locally. A keyword matcher handles Ask requests when the model is unavailable.
 
 ## Environment variables
 

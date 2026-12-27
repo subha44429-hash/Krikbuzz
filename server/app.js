@@ -10,6 +10,7 @@ import { calculateScoreboard } from './scoreboard.js';
 import { DEMO_MATCH_ID } from './matchData.js';
 import { createPredictionService } from './predictions.js';
 import { createChatService } from './chat.js';
+import { createAskService } from './askMatch.js';
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
@@ -20,6 +21,7 @@ export function createApp({
   simulator,
   predictions = createPredictionService(),
   chat = createChatService(),
+  ask = createAskService(),
 } = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -121,6 +123,19 @@ export function createApp({
       if (!text || text.length > 240) return response.status(400).json({ error: 'Message must contain 1 to 240 characters' });
       const result = await chat.send(request.params.id, request.auth.sub, text);
       for (const [name, value] of Object.entries(result.headers ?? {})) response.set(name, value);
+      return response.status(result.status).json(result.body);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post('/api/matches/:id/ask', async (request, response, next) => {
+    try {
+      const question = typeof request.body?.question === 'string' ? request.body.question.trim() : '';
+      if (!question || question.length > 300) {
+        return response.status(400).json({ error: 'Question must contain 1 to 300 characters' });
+      }
+      const result = await ask.answer(request.params.id, question);
       return response.status(result.status).json(result.body);
     } catch (error) {
       return next(error);

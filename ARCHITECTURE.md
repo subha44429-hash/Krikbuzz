@@ -24,7 +24,7 @@ The WebSocket connection registers in replay mode before querying persisted ball
 
 ## Keeping AI grounded in match data
 
-AI output will not calculate or author scoreboard values. Commentary will receive only one persisted delivery, and the server will validate its text before sending it. Match questions will be mapped to an allowlisted intent; the server will calculate the response from stored deliveries and fill a fixed text template. AI will not be on the delivery persistence or broadcast path.
+AI output does not calculate or author scoreboard values. Commentary receives one persisted delivery at a time through a serialized queue, and the server rejects digits, multiple lines, and player/team names outside that delivery before sending it. A delivery-derived template guarantees commentary if a model call times out, is rate-limited, or returns invalid text. Match questions are mapped to a whitelisted intent and optional roster name; the server computes the response from stored deliveries and fixed text templates. If AI is unavailable, a keyword matcher selects the intent. AI is not on the delivery persistence or immediate broadcast path.
 
 ## First scale limit
 
