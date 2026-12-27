@@ -92,6 +92,17 @@ describe('WebSocket ball feed', () => {
     socket.close();
   });
 
+  it('pushes leaderboard events to live clients for the subscribed match', async () => {
+    const socket = new WebSocket(baseUrl);
+    const messages = [];
+    const received = collect(socket, messages, 1);
+    await waitForOpen(socket);
+    hub.broadcastEvent({ type: 'leaderboard', matchId: 'demo', cycle: 1, entries: [] });
+    await received;
+    assert.deepEqual(messages[0], { type: 'leaderboard', matchId: 'demo', cycle: 1, entries: [] });
+    socket.close();
+  });
+
   it('rejects invalid cursors and unknown matches during the upgrade', async () => {
     await assert.rejects(openFailure(`${baseUrl}&since=`), /Unexpected server response: 400/);
     await assert.rejects(openFailure(`${baseUrl.replace('matchId=demo', 'matchId=unknown')}`), /Unexpected server response: 404/);

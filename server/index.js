@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import { createApp } from './app.js';
 import { createRealtimeHub } from './realtime.js';
 import { createSimulator } from './simulator.js';
+import { createPredictionService } from './predictions.js';
 import User from './models/User.js';
 
 const port = Number(process.env.PORT ?? 3000);
@@ -18,9 +19,15 @@ await mongoose.connect(mongoUri);
 await seedAdmin();
 
 let realtimeHub;
-const simulator = createSimulator({ onBall: (ball) => realtimeHub?.broadcastBall(ball) });
+const predictions = createPredictionService({ publishLeaderboard: (event) => realtimeHub?.broadcastEvent(event) });
+const simulator = createSimulator({
+  onBall: (ball) => {
+    realtimeHub?.broadcastBall(ball);
+    predictions.onBall(ball).catch((error) => console.error('Prediction settlement failed', error));
+  },
+});
 await simulator.initialize();
-const app = createApp({ jwtSecret, serveClient: true, simulator });
+const app = createApp({ jwtSecret, serveClient: true, simulator, predictions });
 const server = createServer(app);
 realtimeHub = createRealtimeHub({ server });
 server.listen(port, '0.0.0.0', () => {

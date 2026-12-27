@@ -1,6 +1,6 @@
 # Krikbuzz Live
 
-Krikbuzz Live is a mobile-first cricket match centre. The single Node service serves the React app and Express API, backed by MongoDB. Phase 1 provides health and account creation/login. Phase 2 adds the persistent `demo` T20 simulation, match listing, ball history, scoreboard calculations, and admin-triggered deliveries.
+Krikbuzz Live is a mobile-first cricket match centre. The single Node service serves the React app and Express API, backed by MongoDB. Phases 1-5 provide health and account access, the persistent `demo` T20 simulation, match/ball APIs, ordered WebSocket replay, scoreboard calculations, predictions, and the cycle leaderboard.
 
 ## Requirements
 
@@ -27,9 +27,13 @@ For a 50-client WebSocket load check against the live service, set `WS_LOAD_URL`
 - `GET /api/matches` returns the live demo match and current-cycle innings scoreboards.
 - `GET /api/matches/demo/balls?since=0` returns persisted deliveries after the given sequence in ascending order.
 - `POST /api/matches/demo/simulate` advances one delivery using the same serialized simulator path and requires an admin bearer token.
+- `POST /api/matches/demo/predictions` accepts `{ "innings": 1, "over": 1, "bucket": "0-5" }` for the next over and requires a fan bearer token.
+- `GET /api/matches/demo/leaderboard` returns cycle-scoped fan rankings.
 - `ws(s)://<host>/ws?matchId=demo&since=0` replays every saved ball after the cursor, then streams live balls. Omitting `since` subscribes to live balls only.
 
 The demo is a generated simulation, not a feed from a real fixture. Player names belong to real India and Australia players; scores and delivery outcomes are created by the simulator.
+
+Predictions lock when the first delivery of their over is persisted. The completed over's total includes bat runs and all extras. A correct bucket earns 10 points, an adjacent bucket earns 3, and a non-adjacent bucket earns 0. Unique prediction keys and conditional score updates prevent duplicates and repeated settlement.
 
 ## Environment variables
 

@@ -10,6 +10,10 @@ The `demo` match and its deliveries are MongoDB documents. Each delivery uses th
 
 The scoreboard is a pure calculation over saved deliveries. It filters to one cycle, counts only legal balls for overs and run rate, charges wides and no-balls to the bowler, excludes byes and leg-byes from bowler concessions, and derives batter and bowler figures from delivery data.
 
+## Predictions and leaderboard
+
+A fan can create one prediction for the server-derived next over. MongoDB enforces one record per match, cycle, innings, over, and user. The first saved delivery for an over stamps its predictions as locked, including a wide or no-ball. When the following over starts, the service sums every run from that over and conditionally scores only records that have not already been scored. The exact/adjacent/distant bucket result is calculated locally; the leaderboard is derived from these stored scores and pushed to subscribers as a match-scoped WebSocket event.
+
 ## Reconnecting fans
 
 The WebSocket connection registers in replay mode before querying persisted balls newer than the client's last sequence. New arrivals are buffered until the ordered replay is sent; the buffer is then flushed with already-sent sequence numbers skipped. Persisting before broadcast makes the database the source for replay after disconnects or process restarts. A connection without `since` starts in live-only mode.

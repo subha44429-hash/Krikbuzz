@@ -45,6 +45,14 @@ export function createRealtimeHub({
     }
   }
 
+  function broadcastEvent(event) {
+    const serialized = JSON.stringify(event);
+    for (const connection of connections) {
+      if (connection.matchId !== event.matchId || connection.socket.readyState !== WebSocket.OPEN) continue;
+      connection.socket.send(serialized);
+    }
+  }
+
   async function replay(connection, since) {
     let cursor = since;
     while (connection.socket.readyState === WebSocket.OPEN) {
@@ -144,7 +152,7 @@ export function createRealtimeHub({
     await new Promise((resolve) => webSocketServer.close(resolve));
   }
 
-  return { broadcastBall, close };
+  return { broadcastBall, broadcastEvent, close };
 }
 
 function rejectUpgrade(socket, status, message) {

@@ -248,8 +248,9 @@ function OverviewPanel({ match, balls, commentaries }) {
 function PredictionsPanel({ match, lastBall, auth, onSignIn }) {
   const [bucket, setBucket] = useState('0-5');
   const [status, setStatus] = useState({ kind: 'idle', text: '' });
-  const nextOver = (lastBall?.over ?? 0) + 1;
-  const innings = lastBall?.innings ?? match.innings.at(-1)?.innings ?? 1;
+  const target = nextPredictionTarget(match, lastBall);
+  const nextOver = target.over;
+  const innings = target.innings;
 
   async function submit(event) {
     event.preventDefault();
@@ -661,4 +662,12 @@ function connectionLabel(status) {
 function formatTime(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function nextPredictionTarget(match, lastBall) {
+  if (!lastBall || lastBall.cycle !== match.cycle) return { innings: 1, over: 1 };
+  if (lastBall.over === 20) {
+    return lastBall.innings === 1 ? { innings: 2, over: 1 } : { innings: 1, over: 1 };
+  }
+  return { innings: lastBall.innings, over: lastBall.over + 1 };
 }

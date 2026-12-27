@@ -8,11 +8,12 @@ import Match from './models/Match.js';
 import User from './models/User.js';
 import { calculateScoreboard } from './scoreboard.js';
 import { DEMO_MATCH_ID } from './matchData.js';
+import { createPredictionService } from './predictions.js';
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp({ jwtSecret, serveClient = false, simulator } = {}) {
+export function createApp({ jwtSecret, serveClient = false, simulator, predictions = createPredictionService() } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '16kb' }));
@@ -65,6 +66,31 @@ export function createApp({ jwtSecret, serveClient = false, simulator } = {}) {
       if (!simulator) return response.status(503).json({ error: 'Simulator unavailable' });
       const ball = await simulator.advanceBall();
       return response.status(201).json({ ball });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post('/api/matches/:id/predictions', authenticate, requireRole('fan'), async (request, response, next) => {
+    try {
+      const { innings, over, bucket } = request.body ?? {};
+      if (!Number.isSafeInteger(innings) || ![1, 2].includes(innings)
+        || !Number.isSafeInteger(over) || over < 1 || over > 20
+        || !['0-5', '6-10', '11+'].includes(bucket)) {
+        return response.status(400).json({ error: 'Invalid prediction details' });
+      }
+      const result = await predictions.create(request.params.id, request.auth.sub, { innings, over, bucket });
+      return response.status(result.status).json(result.body);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get('/api/matches/:id/leaderboard', async (request, response, next) => {
+    try {
+      const entries = await predictions.leaderboard(request.params.id);
+      if (entries === null) return response.status(404).json({ error: 'Match not found' });
+      return response.json(entries);
     } catch (error) {
       return next(error);
     }
