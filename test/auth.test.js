@@ -51,6 +51,9 @@ describe('phase-one API contract', () => {
 
   it('rejects malformed signup and login input', async () => {
     await request(app).post('/api/auth/signup').send({ email: 'bad', password: 'short', name: '' }).expect(400);
+    await request(app).post('/api/auth/signup').send({
+      email: 'long-password@example.com', password: '😀'.repeat(19), name: 'Long Password',
+    }).expect(400);
     await request(app).post('/api/auth/login').send({ email: 'bad', password: '' }).expect(400);
   });
 
@@ -61,5 +64,19 @@ describe('phase-one API contract', () => {
     await request(app).post('/api/auth/login').send({
       email: 'fan@example.com', password: 'wrong-password',
     }).expect(401);
+  });
+
+  it('rate limits repeated login attempts and reports when a retry is allowed', async () => {
+    const limitedApp = createApp({
+      jwtSecret,
+      rateLimits: { login: { limit: 1, windowMs: 60_000 } },
+    });
+    await request(limitedApp).post('/api/auth/login').send({
+      email: 'missing@example.com', password: 'wrong-password',
+    }).expect(401);
+    const response = await request(limitedApp).post('/api/auth/login').send({
+      email: 'missing@example.com', password: 'wrong-password',
+    }).expect(429);
+    assert.ok(Number(response.headers['retry-after']) >= 1);
   });
 });

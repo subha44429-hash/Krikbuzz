@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { calculateScoreboard } from '../server/scoreboard.js';
+import { calculateScoreboard, createScoreboardAccumulator } from '../server/scoreboard.js';
 
 describe('calculateScoreboard', () => {
   it('counts runs and player figures while overs include legal balls only', () => {
@@ -50,6 +50,17 @@ describe('calculateScoreboard', () => {
     assert.equal(result.innings[0].runs, 1);
     assert.equal(result.innings[0].wickets, 0);
     assert.equal(result.innings[0].bowlers[0].wickets, 0);
+  });
+
+  it('matches a full rebuild when deliveries are added incrementally', () => {
+    const deliveries = [
+      ball({ seq: 1, runsOffBat: 4 }),
+      ball({ seq: 2, extras: { wides: 1 }, legal: false }),
+      ball({ seq: 3, runsOffBat: 1, wicket: { kind: 'run out', playerOut: 'Batter A' } }),
+    ];
+    const accumulator = createScoreboardAccumulator(1);
+    deliveries.forEach((delivery) => accumulator.add(delivery));
+    assert.deepEqual(accumulator.snapshot(), calculateScoreboard(deliveries, 1));
   });
 });
 

@@ -2,13 +2,13 @@
 
 ## Service and phase one
 
-One Node process connects to MongoDB, seeds the administrator from environment variables, serves the Express API, and serves the React build from the same origin. Passwords are bcrypt hashes. Signup always creates a `fan`; only the environment seeder assigns the `admin` role. Email is normalized before the unique MongoDB index is applied. JWTs carry the user ID and role and expire after seven days.
+One Node process connects to MongoDB, waits for account/prediction/chat indexes, seeds the administrator from environment variables, serves the Express API, and serves the React build from the same origin. Passwords are bcrypt hashes. Signup always creates a `fan`; only the environment seeder assigns the `admin` role. Email is normalized before the unique MongoDB index is applied. JWTs carry the user ID and role and expire after seven days. Signup, login, and Ask use process-local per-IP limits; Render's one trusted proxy hop supplies the client IP. These limits reset on restart and are not shared between instances.
 
 ## Phase two match data
 
 The `demo` match and its deliveries are MongoDB documents. Each delivery uses the next sequence after the highest persisted delivery, carries a cycle number, and is saved before the match's recovery state is updated. On restart, the simulator reconstructs the active innings from the latest cycle's deliveries, so it resumes batting state without resetting the sequence. A database lease prevents a second service instance from starting another automatic simulator loop. The loop ticks every 2.5 seconds; an admin-triggered delivery uses the same serialized advancement function.
 
-The scoreboard is a pure calculation over saved deliveries. It filters to one cycle, counts only legal balls for overs and run rate, charges wides and no-balls to the bowler, excludes byes and leg-byes from bowler concessions, and derives batter and bowler figures from delivery data.
+The scoreboard calculation is pure for API reads. Prediction processing keeps a per-cycle accumulator with maps keyed by innings and player, so normal delivery updates do not rescan the full innings. After a restart, it rebuilds that accumulator once from persisted balls. It counts only legal balls for overs and run rate, charges wides and no-balls to the bowler, excludes byes and leg-byes from bowler concessions, and derives batter and bowler figures from delivery data.
 
 ## Predictions and leaderboard
 
@@ -20,7 +20,7 @@ Chat requests are accepted only from fans. A per-user sliding window limits requ
 
 ## Reconnecting fans
 
-The WebSocket connection registers in replay mode before querying persisted balls newer than the client's last sequence. New arrivals are buffered until the ordered replay is sent; the buffer is then flushed with already-sent sequence numbers skipped. Persisting before broadcast makes the database the source for replay after disconnects or process restarts. A connection without `since` starts in live-only mode.
+The WebSocket connection registers in replay mode before querying persisted balls newer than the client's last sequence. New arrivals are buffered until the ordered replay is sent; the buffer is then flushed with already-sent sequence numbers skipped. Replay waits for socket buffers to drain, and a client that remains slow is disconnected so it can reconnect from its last sequence. Both socket backlog and replay buffering have limits. Persisting before broadcast makes the database the source for replay after disconnects or process restarts. A connection without `since` starts in live-only mode.
 
 ## Keeping AI grounded in match data
 
@@ -28,4 +28,4 @@ AI output does not calculate or author scoreboard values. Commentary receives on
 
 ## First scale limit
 
-At 100,000 concurrent fans, a single Node process will first run out of comfortable connection and broadcast capacity, while each socket also consumes memory and file descriptors. The next step is horizontally scaled WebSocket/API instances with Redis pub/sub for fan-out, a separately coordinated single simulator, connection-aware load balancing, and measured backpressure. MongoDB indexes and bounded replay batches remain necessary; adding instances without shared pub/sub would split the live audience.
+At 100,000 concurrent fans, a single Node process will first run out of comfortable connection and broadcast capacity, while each socket also consumes memory and file descriptors. Socket backpressure limits prevent a few slow clients from growing memory without bound, but do not increase total fan-out capacity. The next step is horizontally scaled WebSocket/API instances with Redis pub/sub for fan-out, a separately coordinated single simulator, connection-aware load balancing, and measured backpressure. MongoDB indexes and bounded replay batches remain necessary; adding instances without shared pub/sub would split the live audience.

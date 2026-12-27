@@ -9,6 +9,9 @@ export function createRealtimeHub({
   matchModel = Match,
   heartbeatIntervalMs = 30_000,
   replayBatchSize = 100,
+  maxBufferedBytes = 1_048_576,
+  maxReplayBufferMessages = 1000,
+  replayDrainTimeoutMs = 15_000,
 } = {}) {
   const webSocketServer = new WebSocketServer({ noServer: true });
   const connections = new Set();
@@ -40,7 +43,9 @@ export function createRealtimeHub({
     const message = { seq, serialized };
     for (const connection of connections) {
       if (connection.matchId !== publicBall.matchId) continue;
-      if (connection.replaying) connection.buffer.push(message);
+      if (connection.replaying && connection.buffer.length >= maxReplayBufferMessages) {
+        terminateConnection(connection);
+      } else if (connection.replaying) connection.buffer.push(message);
       else sendMessage(connection, message);
     }
   }
@@ -49,6 +54,10 @@ export function createRealtimeHub({
     const serialized = JSON.stringify(event);
     for (const connection of connections) {
       if (connection.matchId !== event.matchId || connection.socket.readyState !== WebSocket.OPEN) continue;
+      if (connection.socket.bufferedAmount > maxBufferedBytes) {
+        terminateConnection(connection);
+        continue;
+      }
       connection.socket.send(serialized);
     }
   }
@@ -63,10 +72,11 @@ export function createRealtimeHub({
       if (!batch.length) break;
       for (const ball of batch) {
         const { _id, __v, ...publicBall } = ball;
-        sendMessage(connection, {
+        const delivered = await sendReplayMessage(connection, {
           seq: publicBall.seq,
           serialized: JSON.stringify({ type: 'ball', ...publicBall }),
         });
+        if (!delivered) return;
         cursor = publicBall.seq;
       }
       if (batch.length < replayBatchSize) break;
@@ -75,16 +85,42 @@ export function createRealtimeHub({
     while (connection.buffer.length && connection.socket.readyState === WebSocket.OPEN) {
       const pending = connection.buffer.sort((left, right) => left.seq - right.seq);
       connection.buffer = [];
-      for (const message of pending) sendMessage(connection, message);
+      for (const message of pending) {
+        if (!await sendReplayMessage(connection, message)) return;
+      }
     }
     connection.replaying = false;
     connection.buffer = [];
   }
 
   function sendMessage(connection, message) {
-    if (message.seq <= connection.lastSent || connection.socket.readyState !== WebSocket.OPEN) return;
+    if (connection.socket.readyState !== WebSocket.OPEN) return false;
+    if (message.seq <= connection.lastSent) return true;
+    if (connection.socket.bufferedAmount > maxBufferedBytes) {
+      terminateConnection(connection);
+      return false;
+    }
     connection.socket.send(message.serialized);
     connection.lastSent = message.seq;
+    return true;
+  }
+
+  async function sendReplayMessage(connection, message) {
+    const deadline = Date.now() + replayDrainTimeoutMs;
+    while (connection.socket.readyState === WebSocket.OPEN
+      && connection.socket.bufferedAmount > maxBufferedBytes) {
+      if (Date.now() >= deadline) {
+        terminateConnection(connection);
+        return false;
+      }
+      await delay(10);
+    }
+    return sendMessage(connection, message);
+  }
+
+  function terminateConnection(connection) {
+    connections.delete(connection);
+    connection.socket.terminate();
   }
 
   function pingConnections() {
@@ -148,8 +184,18 @@ export function createRealtimeHub({
   async function close() {
     clearInterval(heartbeat);
     server.off('upgrade', handleUpgrade);
-    for (const connection of connections) connection.socket.close(1001, 'Server shutting down');
-    await new Promise((resolve) => webSocketServer.close(resolve));
+    await new Promise((resolve) => {
+      const timeout = setTimeout(() => {
+        for (const connection of connections) connection.socket.terminate();
+        connections.clear();
+        resolve();
+      }, 1000);
+      webSocketServer.close(() => {
+        clearTimeout(timeout);
+        resolve();
+      });
+      for (const connection of connections) connection.socket.close(1001, 'Server shutting down');
+    });
   }
 
   return { broadcastBall, broadcastEvent, close };
@@ -159,4 +205,8 @@ function rejectUpgrade(socket, status, message) {
   if (socket.destroyed) return;
   socket.write(`HTTP/1.1 ${status} ${message}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   socket.destroy();
+}
+
+function delay(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }

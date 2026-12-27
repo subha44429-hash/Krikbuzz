@@ -38,6 +38,7 @@ describe('phase-two match API', () => {
     assert.equal(response.body.length, 1);
     assert.equal(response.body[0].id, 'demo');
     assert.equal(response.body[0].format, 'T20');
+    assert.equal(response.body[0].lastSeq, 0);
     assert.equal(response.body[0].teams[0].players[0], 'Shubman Gill');
     assert.equal(response.body[0].teams[1].players[0], 'Travis Head');
     assert.deepEqual(response.body[0].innings, []);
@@ -47,6 +48,7 @@ describe('phase-two match API', () => {
     await request(app).get('/api/matches/demo/balls?since=-1').expect(400);
     await request(app).get('/api/matches/demo/balls?since=1.5').expect(400);
     await request(app).get('/api/matches/demo/balls?since=').expect(400);
+    await request(app).get('/api/matches/demo/balls?limit=0').expect(400);
     await request(app).get('/api/matches/unknown/balls').expect(404);
   });
 
@@ -54,6 +56,13 @@ describe('phase-two match API', () => {
     await request(app).post('/api/matches/demo/simulate').send({}).expect(401);
     const fanToken = jwt.sign({ sub: 'fan-id', role: 'fan' }, jwtSecret, { expiresIn: '1h' });
     await request(app).post('/api/matches/demo/simulate').set('Authorization', `Bearer ${fanToken}`).send({}).expect(403);
+  });
+
+  it('does not advance the demo simulator through a different match URL', async () => {
+    const adminToken = jwt.sign({ sub: 'admin-id', role: 'admin' }, jwtSecret, { expiresIn: '1h' });
+    await request(app).post('/api/matches/another-match/simulate')
+      .set('Authorization', `Bearer ${adminToken}`).send({}).expect(404);
+    assert.equal(await Ball.countDocuments({ matchId: 'demo' }), 0);
   });
 
   it('saves an admin-triggered delivery and returns balls after the cursor in sequence order', async () => {
@@ -89,6 +98,8 @@ describe('phase-two match API', () => {
     assert.deepEqual(replay.body.balls.map((ball) => ball.seq), [1, 2, 3, 4]);
     const afterFirst = await request(app).get('/api/matches/demo/balls?since=1').expect(200);
     assert.deepEqual(afterFirst.body.balls.map((ball) => ball.seq), [2, 3, 4]);
+    const page = await request(app).get('/api/matches/demo/balls?since=0&limit=2').expect(200);
+    assert.deepEqual(page.body.balls.map((ball) => ball.seq), [1, 2]);
 
     const matches = await request(app).get('/api/matches').expect(200);
     assert.equal(matches.body[0].innings[0].runs, 5);

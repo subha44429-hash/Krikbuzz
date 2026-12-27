@@ -2,10 +2,13 @@ import Ball from './models/Ball.js';
 import Match from './models/Match.js';
 import Prediction from './models/Prediction.js';
 import User from './models/User.js';
-import { calculateScoreboard } from './scoreboard.js';
+import { calculateScoreboard, createScoreboardAccumulator } from './scoreboard.js';
 import { scorePrediction } from './predictionScoring.js';
 
 export function createPredictionService({ publishLeaderboard = () => {} } = {}) {
+  const scoreboards = new Map();
+  let ballQueue = Promise.resolve();
+
   async function create(matchId, userId, input) {
     const match = await Match.findOne({ matchId }).lean();
     if (!match) return { status: 404, body: { error: 'Match not found' } };
@@ -74,13 +77,19 @@ export function createPredictionService({ publishLeaderboard = () => {} } = {}) 
       .map((entry, index) => ({ rank: index + 1, ...entry }));
   }
 
-  async function onBall(ball) {
-    const currentPredictions = await Prediction.find({
+  function onBall(ball) {
+    const result = ballQueue.then(() => processBall(ball));
+    ballQueue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  async function processBall(ball) {
+    const currentPredictionCount = await Prediction.countDocuments({
       matchId: ball.matchId,
       cycle: ball.cycle,
       innings: ball.innings,
       over: ball.over,
-    }).select({ _id: 1, lockedAt: 1 }).lean();
+    });
     await Prediction.updateMany(
       { matchId: ball.matchId, cycle: ball.cycle, innings: ball.innings, over: ball.over, lockedAt: null },
       { $set: { lockedAt: ball.createdAt ?? new Date() } },
@@ -98,12 +107,11 @@ export function createPredictionService({ publishLeaderboard = () => {} } = {}) 
         { cycle: ball.cycle, innings: { $lt: ball.innings } },
       ],
     }).select({ cycle: 1, innings: 1, over: 1 }).lean();
-    for (const prediction of previousInningsPredictions) {
-      await settle(ball.matchId, prediction.cycle, prediction.innings, prediction.over);
+    for (const over of groupOvers(previousInningsPredictions).values()) {
+      await settle(ball.matchId, over.cycle, over.innings, over.over);
     }
 
-    const allCycleBalls = await Ball.find({ matchId: ball.matchId, cycle: ball.cycle }).sort({ seq: 1 }).lean();
-    const scoreboard = calculateScoreboard(allCycleBalls, ball.cycle);
+    const scoreboard = await updateScoreboard(ball);
     const currentInnings = scoreboard.innings.find((item) => item.innings === ball.innings);
     const match = await Match.findOne({ matchId: ball.matchId }).lean();
     const firstInnings = scoreboard.innings.find((item) => item.innings === 1);
@@ -113,20 +121,58 @@ export function createPredictionService({ publishLeaderboard = () => {} } = {}) 
       || (ball.innings === 2 && firstInnings && currentInnings.runs > firstInnings.runs)
     ));
     if (completed) await settle(ball.matchId, ball.cycle, ball.innings, ball.over);
-    if (currentPredictions.length || completed) await emitLeaderboard(ball.matchId, ball.cycle);
+    if (currentPredictionCount || completed) await emitLeaderboard(ball.matchId, ball.cycle);
+  }
+
+  async function updateScoreboard(ball) {
+    const key = `${ball.matchId}:${ball.cycle}`;
+    let entry = scoreboards.get(key);
+    if (!entry) {
+      const matchPrefix = `${ball.matchId}:`;
+      for (const existingKey of scoreboards.keys()) {
+        if (existingKey.startsWith(matchPrefix) && existingKey !== key) scoreboards.delete(existingKey);
+      }
+      const previousBalls = await Ball.find({
+        matchId: ball.matchId,
+        cycle: ball.cycle,
+        seq: { $lt: ball.seq },
+      }).sort({ seq: 1 }).lean();
+      const accumulator = createScoreboardAccumulator(ball.cycle);
+      for (const previousBall of previousBalls) accumulator.add(previousBall);
+      entry = { accumulator, lastSeq: previousBalls.at(-1)?.seq ?? 0 };
+      scoreboards.set(key, entry);
+    }
+
+    if (ball.seq > entry.lastSeq) {
+      const missedBalls = await Ball.find({
+        matchId: ball.matchId,
+        cycle: ball.cycle,
+        seq: { $gt: entry.lastSeq, $lt: ball.seq },
+      }).sort({ seq: 1 }).lean();
+      for (const missedBall of missedBalls) {
+        entry.accumulator.add(missedBall);
+        entry.lastSeq = missedBall.seq;
+      }
+      entry.accumulator.add(ball);
+      entry.lastSeq = ball.seq;
+    }
+
+    return entry.accumulator.snapshot();
   }
 
   async function reconcile(matchId = 'demo') {
     const pendingLocks = await Prediction.find({ matchId, lockedAt: null }).lean();
-    for (const prediction of pendingLocks) {
+    for (const over of groupOvers(pendingLocks).values()) {
       const firstDelivery = await Ball.findOne({
         matchId,
-        cycle: prediction.cycle,
-        innings: prediction.innings,
-        over: prediction.over,
+        cycle: over.cycle,
+        innings: over.innings,
+        over: over.over,
       }).sort({ seq: 1 }).lean();
       if (firstDelivery) {
-        await Prediction.updateOne({ _id: prediction._id, lockedAt: null }, {
+        await Prediction.updateMany({
+          matchId, cycle: over.cycle, innings: over.innings, over: over.over, lockedAt: null,
+        }, {
           $set: { lockedAt: firstDelivery.createdAt ?? new Date() },
         });
       }
@@ -134,17 +180,17 @@ export function createPredictionService({ publishLeaderboard = () => {} } = {}) 
 
     const pendingScores = await Prediction.find({ matchId, scoredAt: null }).lean();
     let settled = 0;
-    for (const prediction of pendingScores) {
+    for (const over of groupOvers(pendingScores).values()) {
       const hasLaterDelivery = await Ball.exists({
         matchId,
         $or: [
-          { cycle: { $gt: prediction.cycle } },
-          { cycle: prediction.cycle, innings: { $gt: prediction.innings } },
-          { cycle: prediction.cycle, innings: prediction.innings, over: { $gt: prediction.over } },
+          { cycle: { $gt: over.cycle } },
+          { cycle: over.cycle, innings: { $gt: over.innings } },
+          { cycle: over.cycle, innings: over.innings, over: { $gt: over.over } },
         ],
       });
-      if (hasLaterDelivery || await terminalOverIsComplete(matchId, prediction)) {
-        if (await settle(matchId, prediction.cycle, prediction.innings, prediction.over)) settled += 1;
+      if (hasLaterDelivery || await terminalOverIsComplete(matchId, over)) {
+        if (await settle(matchId, over.cycle, over.innings, over.over)) settled += 1;
       }
     }
     return { locked: pendingLocks.length, settled };
@@ -161,11 +207,12 @@ export function createPredictionService({ publishLeaderboard = () => {} } = {}) 
     const candidates = await Prediction.find({ matchId, cycle, innings, over, scoredAt: null }).select({ _id: 1, bucket: 1 }).lean();
     if (!candidates.length) return false;
     const scoredAt = new Date();
-    for (const prediction of candidates) {
-      await Prediction.updateOne({ _id: prediction._id, scoredAt: null }, {
-        $set: { points: scorePrediction(prediction.bucket, runs), scoredRuns: runs, scoredAt },
-      });
-    }
+    await Prediction.bulkWrite(candidates.map((prediction) => ({
+      updateOne: {
+        filter: { _id: prediction._id, scoredAt: null },
+        update: { $set: { points: scorePrediction(prediction.bucket, runs), scoredRuns: runs, scoredAt } },
+      },
+    })), { ordered: false });
     await emitLeaderboard(matchId, cycle);
     return true;
   }
@@ -216,6 +263,21 @@ async function nextTarget(match) {
       : { cycle: latest.cycle + 1, innings: 1, over: 1 };
   }
   return { cycle: latest.cycle, innings: latest.innings, over: Math.min(20, latest.over + 1) };
+}
+
+function groupOvers(predictions) {
+  const groups = new Map();
+  for (const prediction of predictions) {
+    const key = `${prediction.cycle}:${prediction.innings}:${prediction.over}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        cycle: prediction.cycle,
+        innings: prediction.innings,
+        over: prediction.over,
+      });
+    }
+  }
+  return groups;
 }
 
 function publicPrediction(prediction) {

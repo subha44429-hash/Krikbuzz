@@ -24,14 +24,17 @@ if (import.meta.url === new URL(`file://${process.argv[1]}`).href) {
 }
 
 export async function runLoad(targetUrl, { clientCount: count = 50, durationMs: duration = 15_000, drainMs: drain = 2_000 } = {}) {
-  const url = makeWebSocketUrl(targetUrl);
-  const clients = Array.from({ length: count }, (_unused, id) => connectClient(url, id + 1));
+  const matchId = process.env.WS_LOAD_MATCH_ID ?? 'demo';
+  const startingSeq = await readStartingSeq(targetUrl, matchId);
+  const url = makeWebSocketUrl(targetUrl, matchId, startingSeq);
+  const clients = Array.from({ length: count }, (_unused, id) => connectClient(url, id + 1, startingSeq));
   await Promise.all(clients.map((client) => client.connected));
   await delay(duration);
   await waitForCatchup(clients, drain);
 
-  const highestSeq = Math.max(0, ...clients.map((client) => client.highestSeq));
-  const expectedSeqs = Array.from({ length: highestSeq }, (_unused, index) => index + 1);
+  const highestSeq = Math.max(startingSeq, ...clients.map((client) => client.highestSeq));
+  const expectedDeliveries = highestSeq - startingSeq;
+  const expectedSeqs = Array.from({ length: expectedDeliveries }, (_unused, index) => startingSeq + index + 1);
   let totalMissingSeqs = 0;
   let totalDuplicateSeqs = 0;
   const perClient = clients.map((client) => {
@@ -57,7 +60,9 @@ export async function runLoad(targetUrl, { clientCount: count = 50, durationMs: 
     clientCount: count,
     openedClients: clients.filter((client) => client.isConnected).length,
     durationMs: duration,
+    startingSeq,
     highestSeq,
+    expectedDeliveries,
     maxLiveLatencyMs,
     latencySamples: latencySamples.length,
     totalMissingSeqs,
@@ -66,13 +71,14 @@ export async function runLoad(targetUrl, { clientCount: count = 50, durationMs: 
   };
 }
 
-function connectClient(url, id) {
+function connectClient(url, id, startingSeq) {
   const socket = new WebSocket(url);
   const client = {
     id,
     socket,
     sequences: new Set(),
-    highestSeq: 0,
+    highestSeq: startingSeq,
+    startingSeq,
     duplicates: 0,
     isConnected: false,
     connectedAt: null,
@@ -118,14 +124,31 @@ function connectClient(url, id) {
   return client;
 }
 
-function makeWebSocketUrl(targetUrl) {
+async function readStartingSeq(targetUrl, matchId) {
+  const url = new URL(targetUrl);
+  if (url.protocol === 'ws:') url.protocol = 'http:';
+  else if (url.protocol === 'wss:') url.protocol = 'https:';
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error('WS_LOAD_URL must use http(s) or ws(s)');
+  }
+  url.pathname = '/api/matches';
+  url.search = '';
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Could not read match sequence (${response.status})`);
+  const matches = await response.json();
+  const match = matches.find((item) => item.id === matchId);
+  if (!match) throw new Error(`Match ${matchId} is not listed by /api/matches`);
+  return Number.isSafeInteger(match.lastSeq) && match.lastSeq >= 0 ? match.lastSeq : 0;
+}
+
+function makeWebSocketUrl(targetUrl, matchId, since) {
   const url = new URL(targetUrl);
   if (url.protocol === 'https:') url.protocol = 'wss:';
   else if (url.protocol === 'http:') url.protocol = 'ws:';
   if (url.protocol !== 'ws:' && url.protocol !== 'wss:') throw new Error('WS_LOAD_URL must use http(s) or ws(s)');
   url.pathname = '/ws';
-  url.searchParams.set('matchId', process.env.WS_LOAD_MATCH_ID ?? 'demo');
-  url.searchParams.set('since', '0');
+  url.searchParams.set('matchId', matchId);
+  url.searchParams.set('since', String(since));
   return url;
 }
 
@@ -161,7 +184,9 @@ async function waitForCatchup(clients, timeoutMs) {
   let stableSince = Date.now();
   while (Date.now() < deadline) {
     const highestSeq = Math.max(0, ...clients.map((client) => client.highestSeq));
-    const caughtUp = clients.every((client) => !client.isConnected || client.sequences.has(highestSeq));
+    const caughtUp = clients.every((client) => !client.isConnected
+      || highestSeq === client.startingSeq
+      || client.sequences.has(highestSeq));
     const currentState = clients.map((client) => `${client.id}:${client.highestSeq}`).join(',');
     if (currentState !== previousState) {
       previousState = currentState;

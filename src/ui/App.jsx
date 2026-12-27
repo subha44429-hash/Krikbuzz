@@ -558,9 +558,11 @@ function useLiveMatch() {
 
     async function receiveBall(ball) {
       if (!Number.isSafeInteger(ball.seq) || ball.seq <= lastSeq.current) return;
-      if (ball.seq > lastSeq.current + 1) {
-        const missed = await requestJson(`/api/matches/${encodeURIComponent(ball.matchId)}/balls?since=${lastSeq.current}`);
+      while (ball.seq > lastSeq.current + 1) {
+        const cursor = lastSeq.current;
+        const missed = await requestJson(`/api/matches/${encodeURIComponent(ball.matchId)}/balls?since=${cursor}&limit=500`);
         appendBalls(missed.balls);
+        if (!missed.balls.length || lastSeq.current === cursor) break;
       }
       if (ball.seq > lastSeq.current) appendBalls([ball]);
       refreshMatch().catch(() => {});
@@ -612,10 +614,10 @@ function useLiveMatch() {
       setLoadError('');
       try {
         await requestJson('/api/health');
-        const [matches, history] = await Promise.all([
-          requestJson('/api/matches'),
-          requestJson('/api/matches/demo/balls?since=0'),
-        ]);
+        const matches = await requestJson('/api/matches');
+        const latestSeq = matches[0]?.lastSeq ?? 0;
+        const historySince = Math.max(0, latestSeq - 1000);
+        const history = await requestJson(`/api/matches/demo/balls?since=${historySince}&limit=1000`);
         if (!active) return;
         setMatch(matches[0] ?? null);
         appendBalls(history.balls);

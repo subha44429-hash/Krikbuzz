@@ -1,6 +1,7 @@
 import bcrypt from 'bcrypt';
 import express from 'express';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Ball from './models/Ball.js';
@@ -11,6 +12,7 @@ import { DEMO_MATCH_ID } from './matchData.js';
 import { createPredictionService } from './predictions.js';
 import { createChatService } from './chat.js';
 import { createAskService } from './askMatch.js';
+import { createSlidingWindowLimiter } from './rateLimit.js';
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
@@ -22,13 +24,25 @@ export function createApp({
   predictions = createPredictionService(),
   chat = createChatService(),
   ask = createAskService(),
+  rateLimits = {},
 } = {}) {
   const app = express();
   app.disable('x-powered-by');
+  const trustedProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 0);
+  if (!Number.isSafeInteger(trustedProxyHops) || trustedProxyHops < 0) {
+    throw new Error('TRUST_PROXY_HOPS must be a non-negative integer');
+  }
+  app.set('trust proxy', trustedProxyHops);
   app.use(express.json({ limit: '16kb' }));
   const authenticate = requireAuth(jwtSecret);
+  const signupLimit = createSlidingWindowLimiter({ limit: 5, windowMs: 60 * 60 * 1000, ...rateLimits.signup });
+  const loginLimit = createSlidingWindowLimiter({ limit: 10, windowMs: 15 * 60 * 1000, ...rateLimits.login });
+  const askLimit = createSlidingWindowLimiter({ limit: 20, windowMs: 60 * 1000, ...rateLimits.ask });
 
   app.get('/api/health', (_request, response) => {
+    if (mongoose.connection.readyState !== 1) {
+      return response.status(503).json({ status: 'unavailable' });
+    }
     response.status(200).json({ status: 'ok' });
   });
 
@@ -43,6 +57,7 @@ export function createApp({
         status: match.status,
         format: match.format,
         cycle: match.cycle,
+        lastSeq: match.lastSeq,
         teams: match.teams,
         innings: scoreboard.innings,
       }]);
@@ -59,9 +74,17 @@ export function createApp({
         || (sinceValue !== undefined && (typeof sinceValue !== 'string' || !/^\d+$/.test(sinceValue)))) {
         return response.status(400).json({ error: 'since must be a non-negative integer' });
       }
+      const limitValue = request.query.limit;
+      const limit = limitValue === undefined ? null : Number(limitValue);
+      if (limitValue !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000
+        || typeof limitValue !== 'string' || !/^\d+$/.test(limitValue))) {
+        return response.status(400).json({ error: 'limit must be an integer from 1 to 1000' });
+      }
       const match = await Match.findOne({ matchId: request.params.id }).select({ matchId: 1 }).lean();
       if (!match) return response.status(404).json({ error: 'Match not found' });
-      const balls = await Ball.find({ matchId: match.matchId, seq: { $gt: since } }).sort({ seq: 1 }).lean();
+      let query = Ball.find({ matchId: match.matchId, seq: { $gt: since } }).sort({ seq: 1 });
+      if (limit !== null) query = query.limit(limit);
+      const balls = await query.lean();
       return response.json({ balls });
     } catch (error) {
       return next(error);
@@ -70,6 +93,11 @@ export function createApp({
 
   app.post('/api/matches/:id/simulate', authenticate, requireRole('admin'), async (request, response, next) => {
     try {
+      // This process owns only the persistent demo simulator. Never let a
+      // different match ID advance demo and return a misleading response.
+      if (request.params.id !== DEMO_MATCH_ID) {
+        return response.status(404).json({ error: 'Match not found' });
+      }
       const match = await Match.findOne({ matchId: request.params.id }).select({ matchId: 1 }).lean();
       if (!match) return response.status(404).json({ error: 'Match not found' });
       if (!simulator) return response.status(503).json({ error: 'Simulator unavailable' });
@@ -129,7 +157,7 @@ export function createApp({
     }
   });
 
-  app.post('/api/matches/:id/ask', async (request, response, next) => {
+  app.post('/api/matches/:id/ask', rateLimit(askLimit), async (request, response, next) => {
     try {
       const question = typeof request.body?.question === 'string' ? request.body.question.trim() : '';
       if (!question || question.length > 300) {
@@ -142,11 +170,12 @@ export function createApp({
     }
   });
 
-  app.post('/api/auth/signup', async (request, response, next) => {
+  app.post('/api/auth/signup', rateLimit(signupLimit), async (request, response, next) => {
     try {
       const { email, password, name } = request.body ?? {};
       if (typeof email !== 'string' || !emailPattern.test(email.trim())
         || typeof password !== 'string' || password.length < 8 || password.length > 128
+        || Buffer.byteLength(password, 'utf8') > 72
         || typeof name !== 'string' || !name.trim() || name.trim().length > 80) {
         return response.status(400).json({ error: 'Invalid signup details' });
       }
@@ -162,11 +191,12 @@ export function createApp({
     }
   });
 
-  app.post('/api/auth/login', async (request, response, next) => {
+  app.post('/api/auth/login', rateLimit(loginLimit), async (request, response, next) => {
     try {
       const { email, password } = request.body ?? {};
       if (typeof email !== 'string' || !emailPattern.test(email.trim())
-        || typeof password !== 'string' || !password.length || password.length > 128) {
+        || typeof password !== 'string' || !password.length || password.length > 128
+        || Buffer.byteLength(password, 'utf8') > 72) {
         return response.status(400).json({ error: 'Invalid login details' });
       }
 
@@ -216,6 +246,15 @@ export function requireRole(role) {
   return (request, response, next) => {
     if (request.auth?.role !== role) return response.status(403).json({ error: 'Forbidden' });
     return next();
+  };
+}
+
+function rateLimit(limiter) {
+  return (request, response, next) => {
+    const result = limiter.consume(request.ip ?? request.socket.remoteAddress ?? 'unknown');
+    if (result.allowed) return next();
+    response.set('Retry-After', String(Math.max(1, Math.ceil(result.retryAfterMs / 1000))));
+    return response.status(429).json({ error: 'Rate limit exceeded' });
   };
 }
 

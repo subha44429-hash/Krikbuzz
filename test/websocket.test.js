@@ -62,7 +62,11 @@ describe('WebSocket ball feed', () => {
     await allFour;
     await new Promise((resolve) => setTimeout(resolve, 80));
 
-    assert.deepEqual(messages.map((message) => message.seq), [1, 2, 3, 4]);
+    const fifthDelivery = collect(socket, messages, 5);
+    await simulator.advanceBall();
+    await fifthDelivery;
+
+    assert.deepEqual(messages.map((message) => message.seq), [1, 2, 3, 4, 5]);
     assert.ok(messages.every((message) => message.type === 'ball'));
     assert.ok(messages.every((message) => Number.isInteger(message.seq)));
     socket.close();
@@ -113,26 +117,31 @@ describe('WebSocket ball feed', () => {
     assert.equal(report.openedClients, 50);
     assert.equal(report.totalMissingSeqs, 0, JSON.stringify(report));
     assert.equal(report.totalDuplicateSeqs, 0);
-    assert.ok(report.perClient.every((client) => client.received === report.highestSeq));
+    assert.ok(report.perClient.every((client) => client.received === report.expectedDeliveries));
   });
 });
 
 function collect(socket, messages, expectedCount, onMessage = () => {}) {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error(`Timed out after ${messages.length} WebSocket messages`)), 5000);
-    socket.on('message', (data) => {
+    const handleMessage = (data) => {
       const message = JSON.parse(data.toString());
       messages.push(message);
       onMessage(message);
       if (messages.length >= expectedCount) {
         clearTimeout(timeout);
+        socket.off('message', handleMessage);
         resolve();
       }
-    });
-    socket.on('error', (error) => {
+    };
+    const handleError = (error) => {
       clearTimeout(timeout);
+      socket.off('message', handleMessage);
+      socket.off('error', handleError);
       reject(error);
-    });
+    };
+    socket.on('message', handleMessage);
+    socket.on('error', handleError);
   });
 }
 

@@ -1,13 +1,10 @@
 const bowlerWicketKinds = new Set(['bowled', 'caught', 'lbw', 'stumped', 'hit wicket']);
 
-export function calculateScoreboard(balls, cycle) {
-  const latestCycle = cycle ?? balls.reduce((latest, item) => Math.max(latest, item.cycle ?? 1), 1);
-  const deliveries = balls
-    .filter((item) => item.cycle === latestCycle)
-    .sort((left, right) => left.seq - right.seq);
+export function createScoreboardAccumulator(cycle) {
   const inningsMap = new Map();
 
-  for (const delivery of deliveries) {
+  function add(delivery) {
+    if (delivery.cycle !== cycle) return;
     let innings = inningsMap.get(delivery.innings);
     if (!innings) {
       innings = createInnings(delivery.innings);
@@ -32,10 +29,22 @@ export function calculateScoreboard(balls, cycle) {
     if (delivery.wicket && bowlerWicketKinds.has(delivery.wicket.kind)) bowler.wickets += 1;
   }
 
-  return {
-    cycle: latestCycle,
-    innings: [...inningsMap.values()].map((innings) => serializeInnings(innings)),
-  };
+  function snapshot() {
+    return {
+      cycle,
+      innings: [...inningsMap.values()].map((innings) => serializeInnings(innings)),
+    };
+  }
+
+  return { add, snapshot };
+}
+
+export function calculateScoreboard(balls, cycle) {
+  const latestCycle = cycle ?? balls.reduce((latest, item) => Math.max(latest, item.cycle ?? 1), 1);
+  const accumulator = createScoreboardAccumulator(latestCycle);
+  const deliveries = balls.filter((item) => item.cycle === latestCycle).sort((left, right) => left.seq - right.seq);
+  for (const delivery of deliveries) accumulator.add(delivery);
+  return accumulator.snapshot();
 }
 
 function createInnings(number) {

@@ -11,6 +11,8 @@ import { createModerationService } from './moderation.js';
 import { createGroqClient } from './aiProvider.js';
 import { createCommentaryService } from './commentary.js';
 import { createAskService } from './askMatch.js';
+import Prediction from './models/Prediction.js';
+import ChatMessage from './models/ChatMessage.js';
 import User from './models/User.js';
 
 const port = Number(process.env.PORT ?? 3000);
@@ -19,15 +21,17 @@ const jwtSecret = process.env.JWT_SECRET;
 
 if (!mongoUri) throw new Error('MONGODB_URI must be configured');
 if (!jwtSecret || jwtSecret.length < 32) throw new Error('JWT_SECRET must be at least 32 characters');
+if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) throw new Error('PORT must be an integer from 1 to 65535');
 
 await mongoose.connect(mongoUri);
+await Promise.all([User.init(), Prediction.init(), ChatMessage.init()]);
 await seedAdmin();
 
 let realtimeHub;
 const aiClient = createGroqClient({
   apiKey: process.env.GROQ_API_KEY,
-  model: process.env.GROQ_MODEL,
-  minIntervalMs: Number(process.env.GROQ_MIN_INTERVAL_MS ?? 2500),
+  model: process.env.GROQ_MODEL || 'llama-3.1-8b-instant',
+  minIntervalMs: parseNonNegativeInteger(process.env.GROQ_MIN_INTERVAL_MS, 2500, 'GROQ_MIN_INTERVAL_MS'),
 });
 const predictions = createPredictionService({ publishLeaderboard: (event) => realtimeHub?.broadcastEvent(event) });
 const chat = createChatService({
@@ -48,7 +52,7 @@ const commentary = createCommentaryService({
     return JSON.parse(output).text;
   },
   publish: (event) => realtimeHub?.broadcastEvent(event),
-  minIntervalMs: Number(process.env.GROQ_MIN_INTERVAL_MS ?? 2500),
+  minIntervalMs: parseNonNegativeInteger(process.env.GROQ_MIN_INTERVAL_MS, 2500, 'GROQ_MIN_INTERVAL_MS'),
 });
 const ask = createAskService({
   mapQuestion: async (question, teams) => {
@@ -80,9 +84,10 @@ console.log(simulatorStarted ? 'Demo match simulator started' : 'Demo match simu
 
 async function seedAdmin() {
   const { ADMIN_EMAIL: email, ADMIN_PASSWORD: password } = process.env;
-  if (!email && !password) return;
-  if (!email || !password || password.length < 12) {
-    throw new Error('Set both ADMIN_EMAIL and an ADMIN_PASSWORD of at least 12 characters');
+  if (!email && !password && process.env.NODE_ENV !== 'production') return;
+  if (!email || !password || password.length < 12 || Buffer.byteLength(password, 'utf8') > 72
+    || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email.trim())) {
+    throw new Error('Set a valid ADMIN_EMAIL and an ADMIN_PASSWORD of at least 12 characters and at most 72 UTF-8 bytes');
   }
   const normalizedEmail = email.trim().toLowerCase();
   const passwordHash = await bcrypt.hash(password, 12);
@@ -93,15 +98,44 @@ async function seedAdmin() {
   );
 }
 
-async function shutdown(signal) {
-  console.log(`${signal} received; closing server`);
-  await simulator.stop();
-  await realtimeHub.close();
-  server.close(async () => {
-    await mongoose.disconnect();
-    process.exit(0);
-  });
+function parseNonNegativeInteger(value, fallback, name) {
+  if (value === undefined) return fallback;
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) throw new Error(`${name} must be a non-negative integer`);
+  return parsed;
 }
 
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
+let shutdownPromise;
+async function shutdown(signal) {
+  if (shutdownPromise) return shutdownPromise;
+  shutdownPromise = (async () => {
+    console.log(`${signal} received; closing server`);
+    const serverClosed = new Promise((resolve) => server.close(resolve));
+    server.closeAllConnections?.();
+    const errors = [];
+    for (const operation of [
+      () => simulator.stop(),
+      () => realtimeHub.close(),
+      () => serverClosed,
+      () => mongoose.disconnect(),
+    ]) {
+      try {
+        await operation();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (errors.length) throw new AggregateError(errors, 'One or more shutdown steps failed');
+  })();
+  return shutdownPromise;
+}
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    shutdown(signal).catch((error) => {
+      console.error('Graceful shutdown failed', error);
+      process.exitCode = 1;
+      server.closeAllConnections?.();
+    });
+  });
+}
