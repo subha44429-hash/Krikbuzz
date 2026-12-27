@@ -52,9 +52,10 @@ export function createRealtimeHub({
 
   function broadcastEvent(event) {
     const serialized = JSON.stringify(event);
+    const messageBytes = Buffer.byteLength(serialized);
     for (const connection of connections) {
       if (connection.matchId !== event.matchId || connection.socket.readyState !== WebSocket.OPEN) continue;
-      if (connection.socket.bufferedAmount > maxBufferedBytes) {
+      if (connection.socket.bufferedAmount + messageBytes > maxBufferedBytes) {
         terminateConnection(connection);
         continue;
       }
@@ -96,7 +97,8 @@ export function createRealtimeHub({
   function sendMessage(connection, message) {
     if (connection.socket.readyState !== WebSocket.OPEN) return false;
     if (message.seq <= connection.lastSent) return true;
-    if (connection.socket.bufferedAmount > maxBufferedBytes) {
+    const messageBytes = Buffer.byteLength(message.serialized);
+    if (connection.socket.bufferedAmount + messageBytes > maxBufferedBytes) {
       terminateConnection(connection);
       return false;
     }
@@ -106,9 +108,14 @@ export function createRealtimeHub({
   }
 
   async function sendReplayMessage(connection, message) {
+    const messageBytes = Buffer.byteLength(message.serialized);
+    if (messageBytes > maxBufferedBytes) {
+      terminateConnection(connection);
+      return false;
+    }
     const deadline = Date.now() + replayDrainTimeoutMs;
     while (connection.socket.readyState === WebSocket.OPEN
-      && connection.socket.bufferedAmount > maxBufferedBytes) {
+      && connection.socket.bufferedAmount + messageBytes > maxBufferedBytes) {
       if (Date.now() >= deadline) {
         terminateConnection(connection);
         return false;

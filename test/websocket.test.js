@@ -109,7 +109,42 @@ describe('WebSocket ball feed', () => {
 
   it('rejects invalid cursors and unknown matches during the upgrade', async () => {
     await assert.rejects(openFailure(`${baseUrl}&since=`), /Unexpected server response: 400/);
+    await assert.rejects(openFailure(`${baseUrl}&since=1&since=2`), /Unexpected server response: 400/);
     await assert.rejects(openFailure(`${baseUrl.replace('matchId=demo', 'matchId=unknown')}`), /Unexpected server response: 404/);
+  });
+
+  it('terminates a slow consumer after its outbound buffer exceeds the configured cap', async () => {
+    const slowServer = createServer(createApp({
+      jwtSecret: 'slow-consumer-test-secret-long-enough',
+      simulator,
+    }));
+    const slowHub = createRealtimeHub({ server: slowServer, maxBufferedBytes: 1024 });
+    await new Promise((resolve) => slowServer.listen(0, '127.0.0.1', resolve));
+    const socket = new WebSocket(`ws://127.0.0.1:${slowServer.address().port}/ws?matchId=demo`);
+    try {
+      await waitForOpen(socket);
+      socket._socket.pause();
+      const oversizedBall = {
+        matchId: 'demo', seq: 9001, largeTestPayload: 'x'.repeat(2_000_000),
+      };
+      slowHub.broadcastBall(oversizedBall);
+      slowHub.broadcastBall({ ...oversizedBall, seq: 9002, largeTestPayload: undefined });
+      const closed = new Promise((resolve) => {
+        const timeout = setTimeout(() => resolve(false), 2000);
+        socket.once('close', () => {
+          clearTimeout(timeout);
+          resolve(true);
+        });
+      });
+      socket._socket.resume();
+      const didClose = await closed;
+      assert.equal(didClose, true);
+      assert.equal(socket.readyState, WebSocket.CLOSED);
+    } finally {
+      socket.terminate();
+      await slowHub.close();
+      await new Promise((resolve) => slowServer.close(resolve));
+    }
   });
 
   it('handles 50 simultaneous clients without missing or duplicate sequence numbers', async () => {

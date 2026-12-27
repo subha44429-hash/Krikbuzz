@@ -12,6 +12,7 @@
     "build": "vite build",
     "start": "node server/index.js",
     "test": "node --test",
+    "test:coverage": "node --experimental-test-coverage --test",
     "test:api": "node --test test/auth.test.js",
     "test:load": "node scripts/ws-load.js",
     "test:production-smoke": "node scripts/production-smoke.js"

@@ -18,7 +18,7 @@ For a production-style local run, use `npm run build` followed by `npm start`; E
 
 ## Tests
 
-Run `npm test`. The tests use an ephemeral MongoDB instance and cover every implemented endpoint, simulator restart/lease recovery, scoreboard and prediction scoring, chat moderation/rate limits, AI validation and fallbacks, WebSocket replay, and the 50-client feed test.
+Run `npm test`. The tests use an ephemeral MongoDB instance and cover every implemented endpoint, simulator restart/lease recovery, scoreboard and prediction scoring, chat moderation/rate limits, AI validation and fallbacks, WebSocket replay, and the 50-client feed test. Run `npm run test:coverage` for Node's built-in line, branch, and function coverage report.
 
 After `npm run build`, run `npm run test:production-smoke` to verify that Express serves the built app, exact health response, and WebSocket feed from one process.
 
