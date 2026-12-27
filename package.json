@@ -10,7 +10,8 @@
     "start": "node server/index.js",
     "test": "node --test",
     "test:api": "node --test test/auth.test.js",
-    "test:load": "node scripts/ws-load.js"
+    "test:load": "node scripts/ws-load.js",
+    "test:production-smoke": "node scripts/production-smoke.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

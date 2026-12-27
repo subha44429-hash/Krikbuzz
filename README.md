@@ -20,6 +20,8 @@ For a production-style local run, use `npm run build` followed by `npm start`; E
 
 Run `npm test`. The tests use an ephemeral MongoDB instance and cover every implemented endpoint, simulator restart/lease recovery, scoreboard and prediction scoring, chat moderation/rate limits, AI validation and fallbacks, WebSocket replay, and the 50-client feed test.
 
+After `npm run build`, run `npm run test:production-smoke` to verify that Express serves the built app, exact health response, and WebSocket feed from one process.
+
 For a 50-client WebSocket load check against the live service, set `WS_LOAD_URL` to the Render URL and run `npm run test:load`. Optional settings are `WS_LOAD_CLIENTS`, `WS_LOAD_DURATION_MS`, `WS_LOAD_DRAIN_MS`, and `WS_LOAD_MATCH_ID`. The report includes maximum live-delivery latency, missing sequences, and duplicates per client.
 
 ## API
