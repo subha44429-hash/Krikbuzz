@@ -692,6 +692,16 @@ function formatTime(value) {
 
 function nextPredictionTarget(match, lastBall) {
   if (!lastBall || lastBall.cycle !== match.cycle) return { innings: 1, over: 1 };
+  const score = match.innings.find((innings) => innings.innings === lastBall.innings);
+  const firstInnings = match.innings.find((innings) => innings.innings === 1);
+  const completed = Boolean(score && (
+    score.legalBalls >= 120
+    || score.wickets >= 10
+    || (lastBall.innings === 2 && firstInnings && score.runs > firstInnings.runs)
+  ));
+  if (completed) {
+    return lastBall.innings === 1 ? { innings: 2, over: 1 } : { innings: 1, over: 1 };
+  }
   if (lastBall.over === 20) {
     return lastBall.innings === 1 ? { innings: 2, over: 1 } : { innings: 1, over: 1 };
   }

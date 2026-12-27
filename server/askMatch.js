@@ -82,7 +82,7 @@ function computeAnswer(intent, match, balls) {
   }
   if (intent.intent === 'wickets') {
     const wickets = scoreboard.innings.reduce((sum, innings) => sum + innings.wickets, 0);
-    return `There have been ${wickets} wickets in this cycle.`;
+    return `There have been ${wickets} ${wickets === 1 ? 'wicket' : 'wickets'} in this cycle.`;
   }
   if (intent.intent === 'run_rate') {
     return `${battingTeam.name}'s current run rate is ${currentInnings.runRate.toFixed(2)}.`;
@@ -97,13 +97,13 @@ function computeAnswer(intent, match, balls) {
     const overBalls = balls.filter((ball) => ball.innings === latest.innings && ball.over === latest.over);
     const runs = overBalls.reduce((total, ball) => total + ball.runsOffBat + extrasTotal(ball.extras), 0);
     const team = match.teams[(latest.innings - 1) % match.teams.length];
-    return `${team.name} scored ${runs} runs in their latest over.`;
+    return `${team.name} scored ${runs} ${runs === 1 ? 'run' : 'runs'} in their latest over.`;
   }
   if (intent.intent === 'fours_sixes') {
     const batters = scoreboard.innings.flatMap((innings) => innings.batters);
     const fours = batters.reduce((sum, batter) => sum + batter.fours, 0);
     const sixes = batters.reduce((sum, batter) => sum + batter.sixes, 0);
-    return `There have been ${fours} fours and ${sixes} sixes in this cycle.`;
+    return `There have been ${fours} ${fours === 1 ? 'four' : 'fours'} and ${sixes} ${sixes === 1 ? 'six' : 'sixes'} in this cycle.`;
   }
   return cannotAnswer();
 }

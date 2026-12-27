@@ -60,11 +60,11 @@ describe('grounded Ask the match', () => {
     assert.equal(answers[0], 'India are 13 for 1 after 0.4 overs; Australia are 1 for 0 after 0.1 overs.');
     assert.equal(answers[1], 'Abhishek Sharma leads the scoring with 9 runs.');
     assert.equal(answers[2], 'Abhishek Sharma has scored 9 runs.');
-    assert.equal(answers[3], 'There have been 1 wickets in this cycle.');
+    assert.equal(answers[3], 'There have been 1 wicket in this cycle.');
     assert.equal(answers[4], "Australia's current run rate is 6.00.");
     assert.equal(answers[5], 'Jasprit Bumrah leads the bowling with 0 wickets for 1 runs.');
-    assert.equal(answers[6], 'Australia scored 1 runs in their latest over.');
-    assert.equal(answers[7], 'There have been 1 fours and 1 sixes in this cycle.');
+    assert.equal(answers[6], 'Australia scored 1 run in their latest over.');
+    assert.equal(answers[7], 'There have been 1 four and 1 six in this cycle.');
   });
 
   it('falls back to a keyword matcher and never returns model-supplied values', async () => {

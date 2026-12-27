@@ -68,6 +68,7 @@ const simulator = createSimulator({
   },
 });
 await simulator.initialize();
+await predictions.reconcile();
 const app = createApp({ jwtSecret, serveClient: true, simulator, predictions, chat, ask });
 const server = createServer(app);
 realtimeHub = createRealtimeHub({ server });

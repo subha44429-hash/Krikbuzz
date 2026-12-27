@@ -20,17 +20,16 @@ export function createPredictionService({ publishLeaderboard = () => {} } = {}) 
       over: input.over,
     });
     if (duplicate) return { status: 409, body: { error: 'A prediction already exists for this over' } };
+    const lockedDelivery = await Ball.exists({
+      matchId,
+      cycle,
+      innings: input.innings,
+      over: input.over,
+    });
+    if (lockedDelivery) return { status: 409, body: { error: 'Predictions for this over are locked' } };
     if (!target || input.innings !== target.innings || input.over !== target.over) {
       return { status: 400, body: { error: 'Predictions are accepted for the next over only' } };
     }
-
-    const existingDelivery = await Ball.exists({
-      matchId,
-      cycle: target.cycle,
-      innings: target.innings,
-      over: target.over,
-    });
-    if (existingDelivery) return { status: 409, body: { error: 'Predictions for this over are locked' } };
 
     try {
       const prediction = await Prediction.create({
@@ -91,6 +90,17 @@ export function createPredictionService({ publishLeaderboard = () => {} } = {}) 
     if (previousOver >= 1) {
       await settle(ball.matchId, ball.cycle, ball.innings, previousOver);
     }
+    const previousInningsPredictions = await Prediction.find({
+      matchId: ball.matchId,
+      scoredAt: null,
+      $or: [
+        { cycle: { $lt: ball.cycle } },
+        { cycle: ball.cycle, innings: { $lt: ball.innings } },
+      ],
+    }).select({ cycle: 1, innings: 1, over: 1 }).lean();
+    for (const prediction of previousInningsPredictions) {
+      await settle(ball.matchId, prediction.cycle, prediction.innings, prediction.over);
+    }
 
     const allCycleBalls = await Ball.find({ matchId: ball.matchId, cycle: ball.cycle }).sort({ seq: 1 }).lean();
     const scoreboard = calculateScoreboard(allCycleBalls, ball.cycle);
@@ -104,6 +114,40 @@ export function createPredictionService({ publishLeaderboard = () => {} } = {}) 
     ));
     if (completed) await settle(ball.matchId, ball.cycle, ball.innings, ball.over);
     if (currentPredictions.length || completed) await emitLeaderboard(ball.matchId, ball.cycle);
+  }
+
+  async function reconcile(matchId = 'demo') {
+    const pendingLocks = await Prediction.find({ matchId, lockedAt: null }).lean();
+    for (const prediction of pendingLocks) {
+      const firstDelivery = await Ball.findOne({
+        matchId,
+        cycle: prediction.cycle,
+        innings: prediction.innings,
+        over: prediction.over,
+      }).sort({ seq: 1 }).lean();
+      if (firstDelivery) {
+        await Prediction.updateOne({ _id: prediction._id, lockedAt: null }, {
+          $set: { lockedAt: firstDelivery.createdAt ?? new Date() },
+        });
+      }
+    }
+
+    const pendingScores = await Prediction.find({ matchId, scoredAt: null }).lean();
+    let settled = 0;
+    for (const prediction of pendingScores) {
+      const hasLaterDelivery = await Ball.exists({
+        matchId,
+        $or: [
+          { cycle: { $gt: prediction.cycle } },
+          { cycle: prediction.cycle, innings: { $gt: prediction.innings } },
+          { cycle: prediction.cycle, innings: prediction.innings, over: { $gt: prediction.over } },
+        ],
+      });
+      if (hasLaterDelivery || await terminalOverIsComplete(matchId, prediction)) {
+        if (await settle(matchId, prediction.cycle, prediction.innings, prediction.over)) settled += 1;
+      }
+    }
+    return { locked: pendingLocks.length, settled };
   }
 
   async function settle(matchId, cycle, innings, over) {
@@ -131,7 +175,22 @@ export function createPredictionService({ publishLeaderboard = () => {} } = {}) 
     if (entries) publishLeaderboard({ type: 'leaderboard', matchId, cycle, entries });
   }
 
-  return { create, leaderboard, onBall, settle };
+  async function terminalOverIsComplete(matchId, prediction) {
+    const cycleBalls = await Ball.find({ matchId, cycle: prediction.cycle }).sort({ seq: 1 }).lean();
+    const scoreboard = calculateScoreboard(cycleBalls, prediction.cycle);
+    const innings = scoreboard.innings.find((item) => item.innings === prediction.innings);
+    if (!innings) return false;
+    const firstInnings = scoreboard.innings.find((item) => item.innings === 1);
+    const complete = innings.legalBalls >= 120
+      || innings.wickets >= 10
+      || (prediction.innings === 2 && firstInnings && innings.runs > firstInnings.runs);
+    if (!complete) return false;
+    const lastDelivery = await Ball.findOne({ matchId, cycle: prediction.cycle, innings: prediction.innings })
+      .sort({ seq: -1 }).select({ over: 1 }).lean();
+    return lastDelivery?.over === prediction.over;
+  }
+
+  return { create, leaderboard, onBall, reconcile, settle };
 }
 
 async function nextTarget(match) {

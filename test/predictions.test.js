@@ -111,6 +111,36 @@ describe('prediction and leaderboard API', () => {
     assert.equal(published.at(-1).matchId, 'demo');
     await request(app).get('/api/matches/not-a-match/leaderboard').expect(404);
   });
+
+  it('returns 409 for a new prediction on a locked over', async () => {
+    const lateFan = await User.create({ email: 'late@example.test', name: 'Late Fan', password: 'test-hash', role: 'fan' });
+    const token = jwt.sign({ sub: lateFan.id, role: 'fan' }, jwtSecret, { expiresIn: '1h' });
+    await request(app).post('/api/matches/demo/predictions')
+      .set('Authorization', `Bearer ${token}`).send({ innings: 1, over: 1, bucket: '0-5' }).expect(409);
+  });
+
+  it('reconciles a persisted delivery after restart and scores it idempotently', async () => {
+    const recoveryFan = await User.create({ email: 'recovery@example.test', name: 'Recovery Fan', password: 'test-hash', role: 'fan' });
+    await Prediction.create({ matchId: 'demo', userId: recoveryFan.id, cycle: 1, innings: 1, over: 3, bucket: '6-10' });
+    await Ball.insertMany([
+      testBall({ seq: 9, over: 3, ball: 1, runsOffBat: 4 }),
+      testBall({ seq: 10, over: 4, ball: 1, runsOffBat: 0 }),
+    ]);
+
+    const first = await service.reconcile('demo');
+    assert.ok(first.locked >= 1);
+    const prediction = await Prediction.findOne({ matchId: 'demo', userId: recoveryFan.id }).lean();
+    assert.ok(prediction.lockedAt);
+    assert.equal(prediction.scoredRuns, 4);
+    assert.equal(prediction.points, 3);
+    const scoredAt = prediction.scoredAt.getTime();
+
+    const second = await service.reconcile('demo');
+    const afterRetry = await Prediction.findById(prediction._id).lean();
+    assert.equal(second.settled, 0);
+    assert.equal(afterRetry.points, 3);
+    assert.equal(afterRetry.scoredAt.getTime(), scoredAt);
+  });
 });
 
 function testBall(overrides = {}) {
