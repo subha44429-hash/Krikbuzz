@@ -2,6 +2,7 @@ import 'dotenv/config';
 import bcrypt from 'bcrypt';
 import mongoose from 'mongoose';
 import { createApp } from './app.js';
+import { createSimulator } from './simulator.js';
 import User from './models/User.js';
 
 const port = Number(process.env.PORT ?? 3000);
@@ -14,10 +15,14 @@ if (!jwtSecret || jwtSecret.length < 32) throw new Error('JWT_SECRET must be at 
 await mongoose.connect(mongoUri);
 await seedAdmin();
 
-const app = createApp({ jwtSecret, serveClient: true });
+const simulator = createSimulator();
+await simulator.initialize();
+const app = createApp({ jwtSecret, serveClient: true, simulator });
 const server = app.listen(port, '0.0.0.0', () => {
   console.log(`Krikbuzz Live listening on port ${port}`);
 });
+const simulatorStarted = await simulator.start();
+console.log(simulatorStarted ? 'Demo match simulator started' : 'Demo match simulator is owned by another instance');
 
 async function seedAdmin() {
   const { ADMIN_EMAIL: email, ADMIN_PASSWORD: password } = process.env;
@@ -36,6 +41,7 @@ async function seedAdmin() {
 
 async function shutdown(signal) {
   console.log(`${signal} received; closing server`);
+  await simulator.stop();
   server.close(async () => {
     await mongoose.disconnect();
     process.exit(0);

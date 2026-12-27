@@ -1,8 +1,14 @@
 # Architecture
 
-## Phase 1
+## Service and phase one
 
 One Node process connects to MongoDB, seeds the administrator from environment variables, serves the Express API, and serves the React build from the same origin. Passwords are bcrypt hashes. Signup always creates a `fan`; only the environment seeder assigns the `admin` role. Email is normalized before the unique MongoDB index is applied. JWTs carry the user ID and role and expire after seven days.
+
+## Phase two match data
+
+The `demo` match and its deliveries are MongoDB documents. Each delivery uses the next sequence after the highest persisted delivery, carries a cycle number, and is saved before the match's recovery state is updated. On restart, the simulator reconstructs the active innings from the latest cycle's deliveries, so it resumes batting state without resetting the sequence. A database lease prevents a second service instance from starting another automatic simulator loop. The loop ticks every 2.5 seconds; an admin-triggered delivery uses the same serialized advancement function.
+
+The scoreboard is a pure calculation over saved deliveries. It filters to one cycle, counts only legal balls for overs and run rate, charges wides and no-balls to the bowler, excludes byes and leg-byes from bowler concessions, and derives batter and bowler figures from delivery data.
 
 ## Reconnect flow planned for the live feed
 

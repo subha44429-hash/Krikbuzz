@@ -3,18 +3,71 @@ import express from 'express';
 import jwt from 'jsonwebtoken';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import Ball from './models/Ball.js';
+import Match from './models/Match.js';
 import User from './models/User.js';
+import { calculateScoreboard } from './scoreboard.js';
+import { DEMO_MATCH_ID } from './matchData.js';
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp({ jwtSecret, serveClient = false } = {}) {
+export function createApp({ jwtSecret, serveClient = false, simulator } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '16kb' }));
+  const authenticate = requireAuth(jwtSecret);
 
   app.get('/api/health', (_request, response) => {
     response.status(200).json({ status: 'ok' });
+  });
+
+  app.get('/api/matches', async (_request, response, next) => {
+    try {
+      const match = await Match.findOne({ matchId: DEMO_MATCH_ID }).lean();
+      if (!match) return response.json([]);
+      const balls = await Ball.find({ matchId: match.matchId, cycle: match.cycle }).sort({ seq: 1 }).lean();
+      const scoreboard = calculateScoreboard(balls, match.cycle);
+      return response.json([{
+        id: match.matchId,
+        status: match.status,
+        format: match.format,
+        cycle: match.cycle,
+        teams: match.teams,
+        innings: scoreboard.innings,
+      }]);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get('/api/matches/:id/balls', async (request, response, next) => {
+    try {
+      const sinceValue = request.query.since;
+      const since = sinceValue === undefined ? 0 : Number(sinceValue);
+      if (!Number.isSafeInteger(since) || since < 0
+        || (sinceValue !== undefined && (typeof sinceValue !== 'string' || !/^\d+$/.test(sinceValue)))) {
+        return response.status(400).json({ error: 'since must be a non-negative integer' });
+      }
+      const match = await Match.findOne({ matchId: request.params.id }).select({ matchId: 1 }).lean();
+      if (!match) return response.status(404).json({ error: 'Match not found' });
+      const balls = await Ball.find({ matchId: match.matchId, seq: { $gt: since } }).sort({ seq: 1 }).lean();
+      return response.json({ balls });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post('/api/matches/:id/simulate', authenticate, requireRole('admin'), async (request, response, next) => {
+    try {
+      const match = await Match.findOne({ matchId: request.params.id }).select({ matchId: 1 }).lean();
+      if (!match) return response.status(404).json({ error: 'Match not found' });
+      if (!simulator) return response.status(503).json({ error: 'Simulator unavailable' });
+      const ball = await simulator.advanceBall();
+      return response.status(201).json({ ball });
+    } catch (error) {
+      return next(error);
+    }
   });
 
   app.post('/api/auth/signup', async (request, response, next) => {

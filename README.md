@@ -1,6 +1,6 @@
 # Krikbuzz Live
 
-Krikbuzz Live is a mobile-first cricket match centre. Phase 1 provides the single-service React/Express deployment skeleton, MongoDB-backed fan accounts, an environment-seeded admin, and the health endpoint. Match APIs and live match features are added in later phases.
+Krikbuzz Live is a mobile-first cricket match centre. The single Node service serves the React app and Express API, backed by MongoDB. Phase 1 provides health and account creation/login. Phase 2 adds the persistent `demo` T20 simulation, match listing, ball history, scoreboard calculations, and admin-triggered deliveries.
 
 ## Requirements
 
@@ -14,11 +14,19 @@ Krikbuzz Live is a mobile-first cricket match centre. Phase 1 provides the singl
 3. Start the API with `npm run dev:server` and the Vite UI with `npm run dev` in separate terminals. Vite proxies `/api` requests to port 3000.
 4. Open the Vite URL printed in the terminal.
 
-For a production-style local run, use `npm run build` followed by `npm start`; Express serves the built UI and API on the same port.
+For a production-style local run, use `npm run build` followed by `npm start`; Express serves the built UI and API on the same port. The demo match advances automatically every 2.5 seconds and stores deliveries in MongoDB, so its sequence continues after a server restart.
 
 ## Tests
 
-Run `npm test`. The API tests use an ephemeral MongoDB instance and exercise health, signup, login, validation, duplicate email handling, and fan role enforcement.
+Run `npm test`. The tests use an ephemeral MongoDB instance and cover auth, match/ball endpoints, simulator role checks, restart and cycle recovery, automatic ticking, and the pure scoreboard derivation.
+
+## Phase-two API
+
+- `GET /api/matches` returns the live demo match and current-cycle innings scoreboards.
+- `GET /api/matches/demo/balls?since=0` returns persisted deliveries after the given sequence in ascending order.
+- `POST /api/matches/demo/simulate` advances one delivery using the same serialized simulator path and requires an admin bearer token.
+
+The demo is a generated simulation, not a feed from a real fixture. Player names belong to real India and Australia players; scores and delivery outcomes are created by the simulator.
 
 ## Environment variables
 
