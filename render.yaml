@@ -2,6 +2,7 @@ services:
   - type: web
     name: krikbuzz-live
     runtime: node
+    region: singapore
     plan: starter
     buildCommand: npm ci && npm run build
     startCommand: npm start

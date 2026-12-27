@@ -16,5 +16,6 @@ const predictionSchema = new mongoose.Schema({
 predictionSchema.index({ matchId: 1, cycle: 1, innings: 1, over: 1, userId: 1 }, { unique: true });
 predictionSchema.index({ matchId: 1, cycle: 1, points: -1, createdAt: 1 });
 predictionSchema.index({ matchId: 1, cycle: 1, innings: 1, over: 1, scoredAt: 1 });
+predictionSchema.index({ matchId: 1, createdAt: -1, _id: -1 });
 
 export default mongoose.models.Prediction ?? mongoose.model('Prediction', predictionSchema);

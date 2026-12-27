@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { requestJson } from './matchApi.js';
 
-const panels = [
+const basePanels = [
   { id: 'overview', label: 'Overview' },
   { id: 'predictions', label: 'Predictions' },
   { id: 'leaderboard', label: 'Leaderboard' },
@@ -14,6 +14,9 @@ export default function App() {
   const [activePanel, setActivePanel] = useState('overview');
   const [auth, setAuth] = useState(readSessionAuth);
   const [authOpen, setAuthOpen] = useState(false);
+  const panels = auth?.user?.role === 'admin'
+    ? [...basePanels, { id: 'admin', label: 'Admin' }]
+    : basePanels;
 
   useEffect(() => {
     if (!authOpen) return undefined;
@@ -34,6 +37,7 @@ export default function App() {
   function signOut() {
     window.sessionStorage.removeItem('krikbuzz-session');
     setAuth(null);
+    setActivePanel('overview');
   }
 
   function moveTab(event, index) {
@@ -156,6 +160,7 @@ export default function App() {
               {activePanel === 'leaderboard' && <LeaderboardPanel matchId={feed.match.id} liveEntries={feed.leaderboard} />}
               {activePanel === 'chat' && <ChatPanel matchId={feed.match.id} messages={feed.chatMessages} auth={auth} onSignIn={() => setAuthOpen(true)} />}
               {activePanel === 'ask' && <AskPanel matchId={feed.match.id} />}
+              {activePanel === 'admin' && <AdminPanel match={feed.match} auth={auth} />}
             </section>
           </>
         )}
@@ -168,6 +173,116 @@ export default function App() {
 
       {authOpen && <AuthDialog onClose={() => setAuthOpen(false)} onSuccess={saveAuth} />}
     </div>
+  );
+}
+
+function AdminPanel({ match, auth }) {
+  const [pending, setPending] = useState(false);
+  const [status, setStatus] = useState({ kind: 'idle', text: '' });
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadError('');
+    requestJson('/api/admin/overview', { headers: { Authorization: `Bearer ${auth.token}` } })
+      .then((result) => {
+        if (active) setData(result);
+      })
+      .catch((error) => {
+        if (active) setLoadError(error.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [auth.token, refreshKey]);
+
+  async function advanceDelivery() {
+    if (pending || auth?.user?.role !== 'admin') return;
+    setPending(true);
+    setStatus({ kind: 'loading', text: 'Saving delivery' });
+    try {
+      const result = await requestJson(`/api/matches/${encodeURIComponent(match.id)}/simulate`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${auth.token}` },
+        body: JSON.stringify({}),
+      });
+      const ball = result.ball;
+      setStatus({
+        kind: 'success',
+        text: `Saved delivery #${ball.seq} · innings ${ball.innings}, over ${ball.over}.${ball.ball}.`,
+      });
+    } catch (error) {
+      setStatus({ kind: 'error', text: error.message });
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="feature-panel admin-panel" aria-labelledby="admin-heading">
+      <div className="section-heading">
+        <div><p className="eyebrow">MATCH OPERATIONS</p><h2 id="admin-heading">Admin control room</h2></div>
+        <div className="admin-heading-actions">
+          <button className="text-button" type="button" onClick={() => setRefreshKey((value) => value + 1)} disabled={loading}>Refresh data</button>
+          <span className="admin-role-tag">ADMIN</span>
+        </div>
+      </div>
+      <div className="admin-summary">
+        <div><span>Accounts</span><strong>{data?.totals.users ?? '—'}</strong></div>
+        <div><span>Fans</span><strong>{data?.totals.fans ?? '—'}</strong></div>
+        <div><span>Admins</span><strong>{data?.totals.admins ?? '—'}</strong></div>
+        <div><span>Chat messages</span><strong>{data?.totals.messages ?? '—'}</strong></div>
+        <div><span>Predictions</span><strong>{data?.totals.predictions ?? '—'}</strong></div>
+        <div><span>Scored predictions</span><strong>{data?.totals.scoredPredictions ?? '—'}</strong></div>
+      </div>
+      <div className="admin-action-card">
+        <div>
+          <p className="eyebrow">SIMULATOR</p>
+          <h3>Advance one delivery</h3>
+          <p className="panel-copy">Creates and broadcasts one delivery using the live simulator.</p>
+        </div>
+        <button className="action-button" type="button" onClick={advanceDelivery} disabled={pending}>
+          {pending ? 'Saving delivery' : 'Advance delivery'}
+        </button>
+      </div>
+      {status.text && <p className={`form-message message-${status.kind}`} role={status.kind === 'error' ? 'alert' : 'status'}>{status.text}</p>}
+      {loading && <p className="panel-state" role="status">Loading account and match records</p>}
+      {!loading && loadError && <p className="form-message message-error" role="alert">{loadError}</p>}
+      {!loading && data && (
+        <div className="admin-record-grid">
+          <AdminTable title="Recent accounts" eyebrow="USERS" empty="No accounts have signed up yet." headers={['Account', 'Role', 'Joined']}>
+            {data.users.map((user) => <tr key={user.id}><td><strong>{user.name}</strong><small>{user.email}</small></td><td><span className={`admin-record-tag role-${user.role}`}>{user.role}</span></td><td>{formatDateTime(user.createdAt)}</td></tr>)}
+          </AdminTable>
+          <AdminTable title="Recent chat" eyebrow="FAN CHAT" empty="No chat messages have been saved." headers={['Message', 'Sent']}>
+            {data.messages.map((message) => <tr key={message.id}><td><strong>{message.name}</strong><small>{message.text}</small></td><td>{formatDateTime(message.createdAt)}</td></tr>)}
+          </AdminTable>
+          <AdminTable title="Recent predictions" eyebrow="MATCH PICKS" empty="No predictions have been submitted." headers={['Fan / pick', 'Result']}>
+            {data.predictions.map((prediction) => <tr key={prediction.id}><td><strong>{prediction.name}</strong><small>Cycle {prediction.cycle} · innings {prediction.innings} · over {prediction.over} · {prediction.bucket}</small></td><td><span className={`admin-record-tag prediction-${prediction.status}`}>{prediction.status}</span><small>{prediction.status === 'scored' ? `${prediction.scoredRuns} runs · ${prediction.points} pts` : 'Awaiting over result'}</small></td></tr>)}
+          </AdminTable>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function AdminTable({ title, eyebrow, empty, headers, children }) {
+  const hasRows = Array.isArray(children) ? children.length > 0 : Boolean(children);
+  return (
+    <section className="admin-record-section">
+      <div className="section-heading"><div><p className="eyebrow">{eyebrow}</p><h3>{title}</h3></div></div>
+      <div className="admin-table-wrap">
+        <table className="admin-table">
+          <thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead>
+          <tbody>{children}</tbody>
+        </table>
+      </div>
+      {!hasRows && <p className="admin-table-empty">{empty}</p>}
+    </section>
   );
 }
 
@@ -249,11 +364,12 @@ function PredictionsPanel({ match, lastBall, auth, onSignIn }) {
   const [bucket, setBucket] = useState('0-5');
   const [status, setStatus] = useState({ kind: 'idle', text: '' });
   const target = nextPredictionTarget(match, lastBall);
-  const nextOver = target.over;
-  const innings = target.innings;
+  const nextOver = target?.over ?? lastBall?.over ?? 1;
+  const innings = target?.innings ?? lastBall?.innings ?? 1;
 
   async function submit(event) {
     event.preventDefault();
+    if (!target) return;
     if (!auth?.token) {
       onSignIn();
       return;
@@ -274,7 +390,7 @@ function PredictionsPanel({ match, lastBall, auth, onSignIn }) {
   return (
     <section className="feature-panel" aria-labelledby="predictions-heading">
       <div className="section-heading"><div><p className="eyebrow">YOUR CALL</p><h2 id="predictions-heading">Predict the next over</h2></div><span className="target-over">INNINGS {innings} <b>·</b> OVER {nextOver}</span></div>
-      <p className="panel-copy">Choose the total runs scored in the next over.</p>
+      <p className="panel-copy">{target ? 'Choose the total runs scored in the next over.' : 'The final over is still in progress. Predictions reopen when the innings ends.'}</p>
       <form className="prediction-form" onSubmit={submit}>
         <fieldset className="bucket-fieldset">
           <legend>Runs in over {nextOver}</legend>
@@ -289,7 +405,7 @@ function PredictionsPanel({ match, lastBall, auth, onSignIn }) {
         </fieldset>
         <div className="form-footer">
           <p className="form-hint">One prediction per over. It locks when the first ball is delivered.</p>
-          <button className="action-button" type="submit" disabled={status.kind === 'loading'}>{auth?.user ? 'Submit prediction' : 'Sign in to predict'}</button>
+          <button className="action-button" type="submit" disabled={status.kind === 'loading' || !target}>{!target ? 'Waiting for innings' : auth?.user ? 'Submit prediction' : 'Sign in to predict'}</button>
         </div>
       </form>
       {status.text && <p className={`form-message message-${status.kind}`} role={status.kind === 'error' ? 'alert' : 'status'}>{status.text}</p>}
@@ -692,6 +808,11 @@ function formatTime(value) {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+function formatDateTime(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+}
+
 function nextPredictionTarget(match, lastBall) {
   if (!lastBall || lastBall.cycle !== match.cycle) return { innings: 1, over: 1 };
   const score = match.innings.find((innings) => innings.innings === lastBall.innings);
@@ -704,8 +825,6 @@ function nextPredictionTarget(match, lastBall) {
   if (completed) {
     return lastBall.innings === 1 ? { innings: 2, over: 1 } : { innings: 1, over: 1 };
   }
-  if (lastBall.over === 20) {
-    return lastBall.innings === 1 ? { innings: 2, over: 1 } : { innings: 1, over: 1 };
-  }
-  return { innings: lastBall.innings, over: lastBall.over + 1 };
+  if (lastBall.over === 20) return null;
+  return { innings: lastBall.innings, over: Math.min(20, lastBall.over + 1) };
 }

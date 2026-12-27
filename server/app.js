@@ -5,7 +5,9 @@ import mongoose from 'mongoose';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Ball from './models/Ball.js';
+import ChatMessage from './models/ChatMessage.js';
 import Match from './models/Match.js';
+import Prediction from './models/Prediction.js';
 import User from './models/User.js';
 import { calculateScoreboard } from './scoreboard.js';
 import { DEMO_MATCH_ID } from './matchData.js';
@@ -44,6 +46,52 @@ export function createApp({
       return response.status(503).json({ status: 'unavailable' });
     }
     response.status(200).json({ status: 'ok' });
+  });
+
+  app.get('/api/admin/overview', authenticate, requireRole('admin'), async (_request, response, next) => {
+    try {
+      const matchId = DEMO_MATCH_ID;
+      const [roleCounts, totalMessages, totalPredictions, scoredPredictions, users, messages, predictions] = await Promise.all([
+        User.aggregate([{ $group: { _id: '$role', count: { $sum: 1 } } }]),
+        ChatMessage.countDocuments({ matchId }),
+        Prediction.countDocuments({ matchId }),
+        Prediction.countDocuments({ matchId, scoredAt: { $ne: null } }),
+        User.find({}).sort({ createdAt: -1, _id: -1 }).limit(10)
+          .select({ email: 1, name: 1, role: 1, createdAt: 1 }).lean(),
+        ChatMessage.find({ matchId }).sort({ createdAt: -1, _id: -1 }).limit(10).lean(),
+        Prediction.find({ matchId }).sort({ createdAt: -1, _id: -1 }).limit(10).lean(),
+      ]);
+      const roleTotals = new Map(roleCounts.map((entry) => [entry._id, entry.count]));
+      const predictionUsers = await User.find({ _id: { $in: predictions.map((item) => item.userId) } })
+        .select({ name: 1 }).lean();
+      const nameById = new Map(predictionUsers.map((user) => [String(user._id), user.name]));
+
+      return response.json({
+        totals: {
+          users: roleCounts.reduce((sum, entry) => sum + entry.count, 0),
+          fans: roleTotals.get('fan') ?? 0,
+          admins: roleTotals.get('admin') ?? 0,
+          messages: totalMessages,
+          predictions: totalPredictions,
+          scoredPredictions,
+        },
+        users: users.map((user) => ({
+          id: String(user._id), email: user.email, name: user.name, role: user.role, createdAt: user.createdAt,
+        })),
+        messages: messages.map((message) => ({
+          id: String(message._id), name: message.name, text: message.text, createdAt: message.createdAt,
+        })),
+        predictions: predictions.map((prediction) => ({
+          id: String(prediction._id), name: nameById.get(String(prediction.userId)) ?? 'Fan',
+          cycle: prediction.cycle, innings: prediction.innings, over: prediction.over,
+          bucket: prediction.bucket, points: prediction.points, scoredRuns: prediction.scoredRuns,
+          status: prediction.scoredAt ? 'scored' : prediction.lockedAt ? 'locked' : 'open',
+          createdAt: prediction.createdAt,
+        })),
+      });
+    } catch (error) {
+      return next(error);
+    }
   });
 
   app.get('/api/matches', async (_request, response, next) => {
@@ -221,6 +269,7 @@ export function createApp({
   app.use((error, _request, response, _next) => {
     if (response.headersSent) return;
     if (error?.type === 'entity.parse.failed') return response.status(400).json({ error: 'Invalid JSON body' });
+    if (error?.type === 'entity.too.large') return response.status(413).json({ error: 'Request body is too large' });
     console.error(error);
     return response.status(500).json({ error: 'Internal server error' });
   });

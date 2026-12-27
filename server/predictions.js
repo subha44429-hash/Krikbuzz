@@ -43,6 +43,19 @@ export function createPredictionService({ publishLeaderboard = () => {} } = {}) 
         over: target.over,
         bucket: input.bucket,
       });
+      // A delivery may be persisted after the first lock check and before the
+      // insert. Recheck after creating the row so that this race cannot accept
+      // a prediction for an over that has already started.
+      const deliveryStarted = await Ball.exists({
+        matchId,
+        cycle: target.cycle,
+        innings: target.innings,
+        over: target.over,
+      });
+      if (deliveryStarted) {
+        await Prediction.deleteOne({ _id: prediction._id });
+        return { status: 409, body: { error: 'Predictions for this over are locked' } };
+      }
       return {
         status: 201,
         body: { prediction: publicPrediction(prediction.toObject()) },
@@ -57,9 +70,9 @@ export function createPredictionService({ publishLeaderboard = () => {} } = {}) 
   async function leaderboard(matchId) {
     const match = await Match.findOne({ matchId }).select({ matchId: 1, cycle: 1 }).lean();
     if (!match) return null;
-    const predictions = await Prediction.find({ matchId, cycle: match.cycle })
-      .sort({ createdAt: 1 })
-      .lean();
+    // The final ranking is sorted after totals are aggregated, so loading in
+    // timestamp order only adds an unnecessary database sort here.
+    const predictions = await Prediction.find({ matchId, cycle: match.cycle }).lean();
     const names = await User.find({ _id: { $in: predictions.map((item) => item.userId) } })
       .select({ name: 1 })
       .lean();
@@ -253,11 +266,6 @@ async function nextTarget(match) {
     || (latest.innings === 2 && firstInnings && innings.runs > firstInnings.runs)
   ));
   if (complete) {
-    return latest.innings === 1
-      ? { cycle: latest.cycle, innings: 2, over: 1 }
-      : { cycle: latest.cycle + 1, innings: 1, over: 1 };
-  }
-  if (latest.over === 20) {
     return latest.innings === 1
       ? { cycle: latest.cycle, innings: 2, over: 1 }
       : { cycle: latest.cycle + 1, innings: 1, over: 1 };

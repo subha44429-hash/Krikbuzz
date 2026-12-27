@@ -7,4 +7,6 @@ const userSchema = new mongoose.Schema({
   role: { type: String, enum: ['fan', 'admin'], default: 'fan', required: true },
 }, { timestamps: true, versionKey: false });
 
+userSchema.index({ createdAt: -1, _id: -1 });
+
 export default mongoose.models.User ?? mongoose.model('User', userSchema);

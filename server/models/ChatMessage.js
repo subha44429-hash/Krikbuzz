@@ -8,5 +8,6 @@ const chatMessageSchema = new mongoose.Schema({
 }, { timestamps: { createdAt: true, updatedAt: false }, versionKey: false });
 
 chatMessageSchema.index({ matchId: 1, createdAt: -1 });
+chatMessageSchema.index({ matchId: 1, createdAt: -1, _id: -1 });
 
 export default mongoose.models.ChatMessage ?? mongoose.model('ChatMessage', chatMessageSchema);
