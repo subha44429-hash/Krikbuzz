@@ -7,7 +7,7 @@ const leaseDurationMs = 10_000;
 const maxLegalBalls = 120;
 const bowlerWickets = ['bowled', 'caught', 'lbw', 'stumped', 'hit wicket'];
 
-export function createSimulator({ tickMs = 2500, leaseRetryMs = 2500, random = Math.random } = {}) {
+export function createSimulator({ tickMs = 2500, leaseRetryMs = 2500, random = Math.random, onBall = () => {} } = {}) {
   const owner = randomUUID();
   let state;
   let timer;
@@ -112,6 +112,12 @@ export function createSimulator({ tickMs = 2500, leaseRetryMs = 2500, random = M
       ...delivery,
     });
 
+    const publicBall = saved.toObject();
+    try {
+      onBall(publicBall);
+    } catch (error) {
+      console.error('Ball broadcast failed', error);
+    }
     applyDelivery(state, delivery, battingTeam.players);
     state.lastSeq = saved.seq;
     await Match.updateOne({ matchId: DEMO_MATCH_ID, simulatorOwner: owner }, {
@@ -122,7 +128,7 @@ export function createSimulator({ tickMs = 2500, leaseRetryMs = 2500, random = M
         leaseUntil: new Date(Date.now() + leaseDurationMs),
       },
     });
-    return saved.toObject();
+    return publicBall;
   }
 
   async function renewOrAcquireLease() {

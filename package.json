@@ -9,7 +9,8 @@
     "build": "vite build",
     "start": "node server/index.js",
     "test": "node --test",
-    "test:api": "node --test test/auth.test.js"
+    "test:api": "node --test test/auth.test.js",
+    "test:load": "node scripts/ws-load.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
@@ -18,7 +19,8 @@
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^9.13.6",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",

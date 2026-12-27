@@ -10,9 +10,9 @@ The `demo` match and its deliveries are MongoDB documents. Each delivery uses th
 
 The scoreboard is a pure calculation over saved deliveries. It filters to one cycle, counts only legal balls for overs and run rate, charges wides and no-balls to the bowler, excludes byes and leg-byes from bowler concessions, and derives batter and bowler figures from delivery data.
 
-## Reconnect flow planned for the live feed
+## Reconnecting fans
 
-The WebSocket connection will register in replay mode before querying persisted balls newer than the client's last sequence. New arrivals are buffered until the ordered replay is sent; the buffer is then flushed with already-sent sequence numbers skipped. Persisting before broadcast makes the database the source for replay after disconnects or process restarts.
+The WebSocket connection registers in replay mode before querying persisted balls newer than the client's last sequence. New arrivals are buffered until the ordered replay is sent; the buffer is then flushed with already-sent sequence numbers skipped. Persisting before broadcast makes the database the source for replay after disconnects or process restarts. A connection without `since` starts in live-only mode.
 
 ## Keeping AI grounded in match data
 

@@ -1,7 +1,9 @@
 import 'dotenv/config';
 import bcrypt from 'bcrypt';
+import { createServer } from 'node:http';
 import mongoose from 'mongoose';
 import { createApp } from './app.js';
+import { createRealtimeHub } from './realtime.js';
 import { createSimulator } from './simulator.js';
 import User from './models/User.js';
 
@@ -15,10 +17,13 @@ if (!jwtSecret || jwtSecret.length < 32) throw new Error('JWT_SECRET must be at 
 await mongoose.connect(mongoUri);
 await seedAdmin();
 
-const simulator = createSimulator();
+let realtimeHub;
+const simulator = createSimulator({ onBall: (ball) => realtimeHub?.broadcastBall(ball) });
 await simulator.initialize();
 const app = createApp({ jwtSecret, serveClient: true, simulator });
-const server = app.listen(port, '0.0.0.0', () => {
+const server = createServer(app);
+realtimeHub = createRealtimeHub({ server });
+server.listen(port, '0.0.0.0', () => {
   console.log(`Krikbuzz Live listening on port ${port}`);
 });
 const simulatorStarted = await simulator.start();
@@ -42,6 +47,7 @@ async function seedAdmin() {
 async function shutdown(signal) {
   console.log(`${signal} received; closing server`);
   await simulator.stop();
+  await realtimeHub.close();
   server.close(async () => {
     await mongoose.disconnect();
     process.exit(0);

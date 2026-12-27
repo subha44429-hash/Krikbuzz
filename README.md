@@ -20,11 +20,14 @@ For a production-style local run, use `npm run build` followed by `npm start`; E
 
 Run `npm test`. The tests use an ephemeral MongoDB instance and cover auth, match/ball endpoints, simulator role checks, restart and cycle recovery, automatic ticking, and the pure scoreboard derivation.
 
+For a 50-client WebSocket load check against the live service, set `WS_LOAD_URL` to the Render URL and run `npm run test:load`. Optional settings are `WS_LOAD_CLIENTS`, `WS_LOAD_DURATION_MS`, `WS_LOAD_DRAIN_MS`, and `WS_LOAD_MATCH_ID`. The report includes maximum live-delivery latency, missing sequences, and duplicates per client.
+
 ## Phase-two API
 
 - `GET /api/matches` returns the live demo match and current-cycle innings scoreboards.
 - `GET /api/matches/demo/balls?since=0` returns persisted deliveries after the given sequence in ascending order.
 - `POST /api/matches/demo/simulate` advances one delivery using the same serialized simulator path and requires an admin bearer token.
+- `ws(s)://<host>/ws?matchId=demo&since=0` replays every saved ball after the cursor, then streams live balls. Omitting `since` subscribes to live balls only.
 
 The demo is a generated simulation, not a feed from a real fixture. Player names belong to real India and Australia players; scores and delivery outcomes are created by the simulator.
 
