@@ -6,6 +6,8 @@ import { createApp } from './app.js';
 import { createRealtimeHub } from './realtime.js';
 import { createSimulator } from './simulator.js';
 import { createPredictionService } from './predictions.js';
+import { createChatService } from './chat.js';
+import { createGroqModerationCheck, createModerationService } from './moderation.js';
 import User from './models/User.js';
 
 const port = Number(process.env.PORT ?? 3000);
@@ -20,6 +22,13 @@ await seedAdmin();
 
 let realtimeHub;
 const predictions = createPredictionService({ publishLeaderboard: (event) => realtimeHub?.broadcastEvent(event) });
+const chat = createChatService({
+  moderator: createModerationService({
+    modelCheck: createGroqModerationCheck({ apiKey: process.env.GROQ_API_KEY, model: process.env.GROQ_MODEL }),
+    timeoutMs: 2000,
+  }),
+  publishMessage: (event) => realtimeHub?.broadcastEvent(event),
+});
 const simulator = createSimulator({
   onBall: (ball) => {
     realtimeHub?.broadcastBall(ball);
@@ -27,7 +36,7 @@ const simulator = createSimulator({
   },
 });
 await simulator.initialize();
-const app = createApp({ jwtSecret, serveClient: true, simulator, predictions });
+const app = createApp({ jwtSecret, serveClient: true, simulator, predictions, chat });
 const server = createServer(app);
 realtimeHub = createRealtimeHub({ server });
 server.listen(port, '0.0.0.0', () => {

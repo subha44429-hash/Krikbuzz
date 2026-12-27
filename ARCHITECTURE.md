@@ -14,6 +14,10 @@ The scoreboard is a pure calculation over saved deliveries. It filters to one cy
 
 A fan can create one prediction for the server-derived next over. MongoDB enforces one record per match, cycle, innings, over, and user. The first saved delivery for an over stamps its predictions as locked, including a wide or no-ball. When the following over starts, the service sums every run from that over and conditionally scores only records that have not already been scored. The exact/adjacent/distant bucket result is calculated locally; the leaderboard is derived from these stored scores and pushed to subscribers as a match-scoped WebSocket event.
 
+## Chat and moderation
+
+Chat requests are accepted only from fans. A per-user sliding window limits requests to five messages in ten seconds. Before saving, the service checks a normalized local English/Hindi/Hinglish blocklist, then optionally asks Groq to classify the text with a two-second timeout. A blocked message is never inserted or broadcast. If the external check fails, the local blocklist still runs. The web client renders user text as React text nodes, not HTML, so markup in a message cannot execute.
+
 ## Reconnecting fans
 
 The WebSocket connection registers in replay mode before querying persisted balls newer than the client's last sequence. New arrivals are buffered until the ordered replay is sent; the buffer is then flushed with already-sent sequence numbers skipped. Persisting before broadcast makes the database the source for replay after disconnects or process restarts. A connection without `since` starts in live-only mode.

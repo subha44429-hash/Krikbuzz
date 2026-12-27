@@ -9,11 +9,18 @@ import User from './models/User.js';
 import { calculateScoreboard } from './scoreboard.js';
 import { DEMO_MATCH_ID } from './matchData.js';
 import { createPredictionService } from './predictions.js';
+import { createChatService } from './chat.js';
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp({ jwtSecret, serveClient = false, simulator, predictions = createPredictionService() } = {}) {
+export function createApp({
+  jwtSecret,
+  serveClient = false,
+  simulator,
+  predictions = createPredictionService(),
+  chat = createChatService(),
+} = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '16kb' }));
@@ -91,6 +98,30 @@ export function createApp({ jwtSecret, serveClient = false, simulator, predictio
       const entries = await predictions.leaderboard(request.params.id);
       if (entries === null) return response.status(404).json({ error: 'Match not found' });
       return response.json(entries);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get('/api/matches/:id/chat', async (request, response, next) => {
+    try {
+      const messages = await chat.history(request.params.id);
+      if (messages === null) return response.status(404).json({ error: 'Match not found' });
+      return response.json({ messages });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post('/api/matches/:id/chat', authenticate, requireRole('fan'), async (request, response, next) => {
+    try {
+      const text = typeof request.body?.text === 'string'
+        ? request.body.text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim()
+        : '';
+      if (!text || text.length > 240) return response.status(400).json({ error: 'Message must contain 1 to 240 characters' });
+      const result = await chat.send(request.params.id, request.auth.sub, text);
+      for (const [name, value] of Object.entries(result.headers ?? {})) response.set(name, value);
+      return response.status(result.status).json(result.body);
     } catch (error) {
       return next(error);
     }

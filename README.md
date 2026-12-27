@@ -18,7 +18,7 @@ For a production-style local run, use `npm run build` followed by `npm start`; E
 
 ## Tests
 
-Run `npm test`. The tests use an ephemeral MongoDB instance and cover auth, match/ball endpoints, simulator role checks, restart and cycle recovery, automatic ticking, and the pure scoreboard derivation.
+Run `npm test`. The tests use an ephemeral MongoDB instance and cover auth, match/ball endpoints, simulator role checks, restart and cycle recovery, automatic ticking, scoreboard derivation, predictions, chat moderation/rate limits, WebSocket replay, and the 50-client feed test.
 
 For a 50-client WebSocket load check against the live service, set `WS_LOAD_URL` to the Render URL and run `npm run test:load`. Optional settings are `WS_LOAD_CLIENTS`, `WS_LOAD_DURATION_MS`, `WS_LOAD_DRAIN_MS`, and `WS_LOAD_MATCH_ID`. The report includes maximum live-delivery latency, missing sequences, and duplicates per client.
 
@@ -29,11 +29,15 @@ For a 50-client WebSocket load check against the live service, set `WS_LOAD_URL`
 - `POST /api/matches/demo/simulate` advances one delivery using the same serialized simulator path and requires an admin bearer token.
 - `POST /api/matches/demo/predictions` accepts `{ "innings": 1, "over": 1, "bucket": "0-5" }` for the next over and requires a fan bearer token.
 - `GET /api/matches/demo/leaderboard` returns cycle-scoped fan rankings.
+- `GET /api/matches/demo/chat` returns recent approved chat messages.
+- `POST /api/matches/demo/chat` accepts `{ "text": "..." }` from a fan bearer token, with a five-message sliding limit per ten seconds.
 - `ws(s)://<host>/ws?matchId=demo&since=0` replays every saved ball after the cursor, then streams live balls. Omitting `since` subscribes to live balls only.
 
 The demo is a generated simulation, not a feed from a real fixture. Player names belong to real India and Australia players; scores and delivery outcomes are created by the simulator.
 
 Predictions lock when the first delivery of their over is persisted. The completed over's total includes bat runs and all extras. A correct bucket earns 10 points, an adjacent bucket earns 3, and a non-adjacent bucket earns 0. Unique prediction keys and conditional score updates prevent duplicates and repeated settlement.
+
+Chat is checked against a local English/Hindi/Hinglish blocklist before saving. When `GROQ_API_KEY` is configured, a bounded two-second classification check runs as well; if the model times out or is unavailable, the local blocklist still applies. Without a Groq key, local moderation remains active.
 
 ## Environment variables
 
@@ -44,6 +48,8 @@ Predictions lock when the first delivery of their over is persisted. The complet
 | `JWT_SECRET` | Yes | JWT signing secret, at least 32 characters |
 | `ADMIN_EMAIL` | Yes for deployment | Email for the seeded administrator |
 | `ADMIN_PASSWORD` | Yes for deployment | Seeded administrator password, at least 12 characters |
+| `GROQ_API_KEY` | No | Enables the external moderation and AI model calls |
+| `GROQ_MODEL` | No | Groq model name; defaults to `llama-3.1-8b-instant` |
 
 ## Deployment
 

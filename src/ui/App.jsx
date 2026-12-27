@@ -348,6 +348,30 @@ function LeaderboardPanel({ matchId, liveEntries }) {
 function ChatPanel({ matchId, messages, auth, onSignIn }) {
   const [text, setText] = useState('');
   const [status, setStatus] = useState({ kind: 'idle', text: '' });
+  const [history, setHistory] = useState([]);
+  const [historyStatus, setHistoryStatus] = useState('loading');
+  const [historyError, setHistoryError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    requestJson(`/api/matches/${matchId}/chat`)
+      .then((result) => {
+        if (!active) return;
+        setHistory(result.messages ?? []);
+        setHistoryStatus('ready');
+      })
+      .catch((error) => {
+        if (!active) return;
+        setHistoryError(error.message);
+        setHistoryStatus('error');
+      });
+    return () => { active = false; };
+  }, [matchId]);
+
+  const visibleMessages = [...new Map([...history, ...messages].map((message, index) => [
+    message.id ?? `${message.userId}-${message.createdAt}-${index}`,
+    message,
+  ])).values()];
 
   async function submit(event) {
     event.preventDefault();
@@ -374,16 +398,18 @@ function ChatPanel({ matchId, messages, auth, onSignIn }) {
   return (
     <section className="feature-panel" aria-labelledby="chat-heading">
       <div className="section-heading"><div><p className="eyebrow">FAN CHAT</p><h2 id="chat-heading">The conversation</h2></div><span className="section-count">LIVE</span></div>
-      <ol className="chat-list" aria-live="polite" aria-relevant="additions text">
-        {messages.map((message, index) => (
+      {historyStatus === 'loading' && <p className="panel-state" role="status">Loading fan chat</p>}
+      {historyStatus === 'error' && <p className="panel-state error-text" role="alert">{historyError}</p>}
+      {historyStatus !== 'loading' && historyStatus !== 'error' && <ol className="chat-list" aria-live="polite" aria-relevant="additions text">
+        {visibleMessages.map((message, index) => (
           <li className="chat-message" key={message.id ?? `${message.userId}-${message.createdAt}-${index}`}>
             <span className="chat-avatar" aria-hidden="true">{(message.name ?? 'F').slice(0, 1).toUpperCase()}</span>
             <div><strong>{message.name ?? 'Fan'}</strong><p>{message.text}</p></div>
             {message.createdAt && <time dateTime={message.createdAt}>{formatTime(message.createdAt)}</time>}
           </li>
         ))}
-      </ol>
-      {!messages.length && <div className="panel-empty" role="status"><span className="empty-mark" aria-hidden="true">···</span><p>No fan messages yet.</p></div>}
+      </ol>}
+      {historyStatus === 'ready' && !visibleMessages.length && <div className="panel-empty" role="status"><span className="empty-mark" aria-hidden="true">···</span><p>No fan messages yet.</p></div>}
       <form className="chat-form" onSubmit={submit}>
         <label className="visually-hidden" htmlFor="chat-text">Write a fan chat message</label>
         <input id="chat-text" value={text} onChange={(event) => setText(event.target.value)} maxLength={240} placeholder="Add to the conversation" />
