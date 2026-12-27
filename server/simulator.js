@@ -94,6 +94,7 @@ export function createSimulator({ tickMs = 2500, leaseRetryMs = 2500, random = M
     if (!state) await initialize();
     const lease = await renewOrAcquireLease();
     if (!lease) throw new Error('Another simulator owns the live match');
+    if (state.lastSeq !== lease.lastSeq) await initialize();
     transitionIfComplete();
 
     const battingTeam = TEAMS[state.innings === 1 ? 0 : 1];
@@ -142,7 +143,7 @@ export function createSimulator({ tickMs = 2500, leaseRetryMs = 2500, random = M
     }, {
       $set: { simulatorOwner: owner, leaseUntil: new Date(now.getTime() + leaseDurationMs) },
     }, { returnDocument: 'after' });
-    return Boolean(lease);
+    return lease;
   }
 
   function transitionIfComplete() {

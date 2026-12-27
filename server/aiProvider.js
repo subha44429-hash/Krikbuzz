@@ -4,11 +4,22 @@ export function createGroqClient({
   fetchImpl = fetch,
   minIntervalMs = 2500,
   timeoutMs = 1800,
+  maxQueuedRequests = 20,
 } = {}) {
+  if (!Number.isSafeInteger(minIntervalMs) || minIntervalMs < 0
+    || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1
+    || !Number.isSafeInteger(maxQueuedRequests) || maxQueuedRequests < 1) {
+    throw new RangeError('AI timing and queue settings are invalid');
+  }
   let queue = Promise.resolve();
   let lastStartedAt = 0;
+  let queuedRequests = 0;
 
   function complete({ system, user, maxTokens = 128, temperature = 0 }) {
+    if (queuedRequests >= maxQueuedRequests) {
+      return Promise.reject(new Error('AI provider queue is full'));
+    }
+    queuedRequests += 1;
     const result = queue.then(async () => {
       if (!apiKey) throw new Error('AI provider is not configured');
       const waitMs = Math.max(0, lastStartedAt + minIntervalMs - Date.now());
@@ -46,8 +57,9 @@ export function createGroqClient({
         clearTimeout(timeout);
       }
     });
-    queue = result.then(() => undefined, () => undefined);
-    return result;
+    const settled = result.finally(() => { queuedRequests -= 1; });
+    queue = settled.then(() => undefined, () => undefined);
+    return settled;
   }
 
   async function checkModeration(text) {

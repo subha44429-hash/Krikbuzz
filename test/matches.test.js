@@ -172,12 +172,17 @@ describe('phase-two match API', () => {
     await owner.initialize();
     assert.equal(await owner.start(), true);
 
-    const waiting = createSimulator({ tickMs: 20, leaseRetryMs: 20, random: () => 0.5 });
+    const waiting = createSimulator({ tickMs: 60_000, leaseRetryMs: 20, random: () => 0.5 });
     await waiting.initialize();
     assert.equal(await waiting.start(), false);
+    const ownerFirst = await owner.advanceBall();
+    const ownerSecond = await owner.advanceBall();
+    assert.equal(ownerSecond.seq, ownerFirst.seq + 1);
     const beforeCount = await Ball.countDocuments({ matchId: 'demo' });
     await owner.stop();
     await new Promise((resolve) => setTimeout(resolve, 90));
+    const resumed = await waiting.advanceBall();
+    assert.equal(resumed.seq, ownerSecond.seq + 1);
     await waiting.stop();
     const afterCount = await Ball.countDocuments({ matchId: 'demo' });
     assert.ok(afterCount > beforeCount);

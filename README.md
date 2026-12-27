@@ -60,6 +60,7 @@ Each saved delivery is broadcast before queued AI commentary runs. Commentary ou
 | `GROQ_API_KEY` | No | Enables the external moderation and AI model calls |
 | `GROQ_MODEL` | No | Groq model name; defaults to `llama-3.1-8b-instant` |
 | `GROQ_MIN_INTERVAL_MS` | No | Minimum spacing between queued Groq calls; defaults to `2500` |
+| `GROQ_MAX_QUEUED_REQUESTS` | No | Maximum active and queued Groq calls before new calls fall back; defaults to `20` |
 
 ## Deployment
 

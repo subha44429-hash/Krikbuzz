@@ -77,4 +77,30 @@ describe('queued Groq client', () => {
     await assert.rejects(client.complete({ system: 'test', user: 'test' }), /aborted/u);
     assert.equal(signal.aborted, true);
   });
+
+  it('rejects calls beyond the configured queue bound and resumes after work completes', async () => {
+    let release;
+    let calls = 0;
+    const client = createGroqClient({
+      apiKey: 'test-key',
+      minIntervalMs: 0,
+      maxQueuedRequests: 1,
+      fetchImpl: () => {
+        calls += 1;
+        if (calls === 1) return new Promise((resolve) => { release = resolve; });
+        return Promise.resolve({ ok: true, json: async () => ({ choices: [{ message: { content: 'done' } }] }) });
+      },
+    });
+    const first = client.complete({ system: 'test', user: 'first' });
+    await Promise.resolve();
+    await assert.rejects(client.complete({ system: 'test', user: 'overflow' }), /queue is full/u);
+    release({ ok: true, json: async () => ({ choices: [{ message: { content: 'done' } }] }) });
+    assert.equal(await first, 'done');
+    assert.equal(await client.complete({ system: 'test', user: 'after recovery' }), 'done');
+  });
+
+  it('rejects invalid queue and timeout settings', () => {
+    assert.throws(() => createGroqClient({ maxQueuedRequests: 0 }), RangeError);
+    assert.throws(() => createGroqClient({ timeoutMs: 0 }), RangeError);
+  });
 });

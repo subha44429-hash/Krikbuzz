@@ -25,3 +25,5 @@ services:
         value: llama-3.1-8b-instant
       - key: GROQ_MIN_INTERVAL_MS
         value: "2500"
+      - key: GROQ_MAX_QUEUED_REQUESTS
+        value: "20"

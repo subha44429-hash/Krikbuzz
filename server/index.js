@@ -32,6 +32,7 @@ const aiClient = createGroqClient({
   apiKey: process.env.GROQ_API_KEY,
   model: process.env.GROQ_MODEL || 'llama-3.1-8b-instant',
   minIntervalMs: parseNonNegativeInteger(process.env.GROQ_MIN_INTERVAL_MS, 2500, 'GROQ_MIN_INTERVAL_MS'),
+  maxQueuedRequests: Number(process.env.GROQ_MAX_QUEUED_REQUESTS ?? 20),
 });
 const predictions = createPredictionService({ publishLeaderboard: (event) => realtimeHub?.broadcastEvent(event) });
 const chat = createChatService({
